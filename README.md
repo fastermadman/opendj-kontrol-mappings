@@ -10,7 +10,7 @@ MK2 also get their screens and under-lights.
 
 | Unit | What you get | Status |
 |---|---|---|
-| X1 MK3 | A changed mapping, five screens, button lights, under-lights | Buttons and knobs tried on the unit; newest screens and lights not confirmed |
+| X1 MK3 | A changed mapping, five screens, button lights, under-lights | Buttons, knobs and the CUE/REV layout tried on the unit; newest screens and lights not confirmed |
 | Z1 MK2 | openDJ's mapping plus effects buttons, three screens, lights, under-lights | Newest version not confirmed on the unit |
 | X1 MK2 | A new mapping (openDJ ships none), lights and displays | Tried on the unit |
 | Z1 (original) | openDJ's own mapping, unchanged | Something odd with filter and cue seen |
@@ -148,9 +148,6 @@ As of 30 December 2026:
 
 - The newest X1 MK3 and Z1 MK2 screen layouts and the X1's music under-lights
   have only been run in a simulation.
-- The six pads + CUE and REV layout has only been run in a simulation.
-- The install commands above have not yet been run on a Mac from this
-  repository.
 - X1 MK2: loop sizes shorter than a beat on its displays.
 - Original Z1: the filter and cue oddity is not pinned down.
 - Decks C and D, and any system other than macOS.
