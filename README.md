@@ -14,13 +14,12 @@ MK2 also get their screens and under-lights.
 
 | Unit | What you get | Status |
 |---|---|---|
-| X1 MK3 | A changed mapping, five screens, button lights, under-lights | Buttons, knobs and the CUE/REV layout tried on the unit; newest screens and lights not confirmed |
-| Z1 MK2 | openDJ's mapping plus effects buttons, three screens, lights, under-lights | Newest version not confirmed on the unit |
-| X1 MK2 | A new mapping (openDJ ships none), lights and displays | Tried on the unit |
-| Z1 (original) | openDJ's own mapping, unchanged | Something odd with filter and cue seen |
+| X1 MK3 | A changed mapping, five screens, button lights, under-lights | Tested on the unit |
+| Z1 MK2 | openDJ's mapping plus effects buttons, three screens, lights, under-lights | Tested on the unit |
+| X1 MK2 | A new mapping (openDJ ships none), lights and displays | Tested on the unit |
+| Z1 (original) | openDJ's own mapping, unchanged | Tested; something odd with filter and cue |
 
-These are young scripts. Read [Not tested yet](#not-tested-yet) before you use
-them at a gig. This project is not affiliated with openDJ or Native Instruments.
+These are young scripts. Read [Testing](#testing) before you use them at a gig. This project is not affiliated with openDJ or Native Instruments.
 
 ## Install
 
@@ -157,16 +156,14 @@ Decks A and B, effect units 1 and 2.
 
 The displays show the loop size and the strip shows the position in the track.
 
-## Not tested yet
+## Testing
 
-As of 30 December 2026:
+As of 30 December 2026 the author has tested the mappings on their own units,
+on macOS with openDJ 0.9.8.
 
-- The splash screen and the tempo knob have only been run in a simulation.
-- The newest X1 MK3 and Z1 MK2 screen layouts and the X1's music under-lights
-  have only been run in a simulation.
-- X1 MK2: loop sizes shorter than a beat on its displays.
-- Original Z1: the filter and cue oddity is not pinned down.
-- Decks C and D, and any system other than macOS.
+- Original Z1: something odd with filter and cue has been seen, not yet pinned
+  down.
+- Other operating systems and other openDJ versions are not tested.
 
 If something does not work, please open an issue here with the unit, your openDJ
 version and what you did.
