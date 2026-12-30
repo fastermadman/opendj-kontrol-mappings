@@ -54,9 +54,9 @@ cd ~/opendj-kontrol-mappings && git pull && sh install-mac.sh --cue-rev
 
 ## Splash screen
 
-When openDJ connects, the X1 MK3 and Z1 MK2 show openDJ's logo on the middle
-screen and a turning sunrise on the others, until you press or turn something on
-that unit. That press or turn still does its job.
+When openDJ connects, the X1 MK3 and Z1 MK2 show a turning sunrise on the middle
+screen and the steps of getting started on the others, until you press or turn
+something on that unit. That press or turn still does its job.
 
 ## X1 MK3
 
@@ -179,5 +179,5 @@ The screen font is [Spleen](https://github.com/fcambus/spleen) by Frederic
 Cambus (BSD-2-Clause, notice in `mappings/font.js`; `tools/make_font.py` rebuilds
 it). The screens' report layout comes from the MIT-licensed Encdr project.
 
-The splash sunrise is drawn by `tools/make_sunrise.py`; the logo on the middle
-screen is openDJ's.
+The splash sunrise is drawn by `tools/make_sunrise.py`; its icons are from
+[Lucide](https://lucide.dev) (ISC, notice in `mappings/splash-art.js`).

@@ -1,13 +1,23 @@
-// The splash screen of the X1 MK3 and Z1 MK2: openDJ's logo on the middle
-// screen and, on the others, a sun of two turning lattice discs that rises and
-// then keeps turning. It stays until a button is pressed or something is
-// turned; that press or turn still does its usual job. run.sh appends this and
-// splash-art.js last, so it wraps the finished scripts.
+// The splash screen of the X1 MK3 and Z1 MK2: on the middle screen a sun of two
+// turning lattice discs that rises and then keeps turning; on the others,
+// pixels flying between the steps of getting started. It stays until a button
+// is pressed or something is turned; that press or turn still does its usual
+// job. run.sh appends this and splash-art.js last, so it wraps the finished
+// scripts.
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 var NISplash = {};
 
+// The word left and right of each picture; the last one is a picture of text.
+NISplash.WORDS = [["PLUG", "UNIT"], ["CLICK", "TWICE"], ["LOAD", "SONG"],
+    ["PUSH", "PLAY"], ["NEXT", "DROP"], ["", ""]];
+NISplash.NAME = ["Faster Madman", "aka", "dr. Warte:mal"];
+// Ticks of 100 ms: each picture stands still, then flies to the next. The
+// name, last, stands longer.
+NISplash.STILL = 11;
+NISplash.STEP = 16;
+NISplash.EXTRA = 10;
 // How far a knob or fader has to move (of 4095), so that jitter doesn't count.
 NISplash.TURNED = 40;
 // The sunrise: frames of 1024 bytes, one a tick of 100 ms. These many rise
@@ -25,6 +35,63 @@ NISplash.logo = function() {
             }
         }
     });
+    return buf;
+};
+
+// Every picture as the same number of [x, y] pixels, top left to bottom right.
+NISplash.pictures = function() {
+    if (this.made) {
+        return this.made;
+    }
+    var all = NIArt.icons.map(function(rows) {
+        var out = [];
+        rows.forEach(function(row, y) {
+            for (var x = 0; x < row.length; x++) {
+                if (row[x] === "#") {
+                    out.push([x, y]);
+                }
+            }
+        });
+        return out;
+    });
+    var name = [];
+    this.NAME.forEach(function(word, n) {
+        // Centred on the pictures, wider than they are.
+        NIScreens.each(24 - word.length * 4, 16 * n, "8x16", word, function(x, y) { name.push([x, y]); });
+    });
+    name.sort(function(a, b) { return a[1] - b[1] || a[0] - b[0]; });
+    all.push(name);
+    var most = Math.max.apply(null, all.map(function(p) { return p.length; }));
+    this.made = all.map(function(p) {
+        var out = [];
+        for (var i = 0; i < most; i++) {
+            out.push(p[Math.floor(i * p.length / most)]);
+        }
+        return out;
+    });
+    return this.made;
+};
+
+NISplash.steps = function(ticks) {
+    var buf = NIScreens.buffer();
+    var pictures = this.pictures();
+    var last = pictures.length - 1;
+    var round = ticks % (pictures.length * this.STEP + this.EXTRA);
+    var step = Math.min(last, Math.floor(round / this.STEP));
+    var at = round - step * this.STEP;
+    var still = this.STILL + (step === last ? this.EXTRA : 0);
+    var from = pictures[step], to = pictures[(step + 1) % pictures.length];
+    for (var i = 0; i < from.length; i++) {
+        // Every third pixel sets off a tick late.
+        var t = Math.max(0, Math.min(1, (at - still + 1 - (i % 3 === 0 ? 1 : 0)) / 5));
+        NIScreens.pixel(buf, 40 + Math.round(from[i][0] + (to[i][0] - from[i][0]) * t),
+            8 + Math.round(from[i][1] + (to[i][1] - from[i][1]) * t));
+    }
+    if (at < still) {
+        var words = this.WORDS[step];
+        NIScreens.text(buf, 40 - NIScreens.width("8x16", words[0]), 24, "8x16", words[0]);
+        NIScreens.text(buf, 88, 24, "8x16", words[1]);
+    }
     return buf;
 };
 
@@ -48,7 +115,7 @@ NISplash.bytes = function() {
     return this.decoded;
 };
 
-NISplash.frame = function(ticks) {
+NISplash.sunrise = function(ticks) {
     var n = ticks < this.RISE ? ticks :
         this.RISE + (ticks - this.RISE) % (this.FRAMES - this.RISE);
     var art = this.bytes(), buf = NIScreens.buffer();
@@ -96,9 +163,10 @@ NISplash.wrap = function(unit, screens, middle, buttons, knobs, length) {
             tick.apply(this, arguments);
             return;
         }
-        var frame = NISplash.frame(this.splash.ticks++);
+        var sun = NISplash.sunrise(this.splash.ticks);
+        var frame = NISplash.steps(this.splash.ticks++);
         for (var i = 0; i < screens; i++) {
-            NIScreens.show(this.sent, i, i === middle ? NISplash.logo() : frame);
+            NIScreens.show(this.sent, i, i === middle ? sun : frame);
         }
         this.ticks++;
     };
