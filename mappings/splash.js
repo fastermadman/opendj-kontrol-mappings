@@ -119,8 +119,7 @@ NISplash.sunrise = function(ticks) {
     var n = ticks < this.RISE ? ticks :
         this.RISE + (ticks - this.RISE) % (this.FRAMES - this.RISE);
     var art = this.bytes(), buf = NIScreens.buffer();
-    // NIScreens.show lights what is not set in the buffer: a dark sun with
-    // light lines.
+    // Set means light on the unit: a light sun rising on black.
     for (var i = 0; i < 1024; i++) {
         buf[i] = art[n * 1024 + i];
     }

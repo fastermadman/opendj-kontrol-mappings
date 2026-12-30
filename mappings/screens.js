@@ -274,7 +274,7 @@ NIScreens.show = function(sent, screen, buf) {
     for (var part = 0; part < 4; part++) {
         var report = new Uint8Array(264);
         report.set([0, 0, part * 2, 0, 128, 0, 2, 0]);
-        // Lit background, dark text.
+        // Sent inverted: on the units, what is set in the buffer shows light on dark.
         for (var i = 0; i < 256; i++) {
             report[8 + i] = ~buf[part * 256 + i];
         }
