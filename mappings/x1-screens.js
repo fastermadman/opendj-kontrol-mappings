@@ -42,6 +42,14 @@ TraktorX1MK3.fxScreen = function(side) {
         return NIScreens.titled(NIScreens.effectName(division.group),
             NILights.division(engine.getValue(division.group, "beats")));
     }
+    var tempo = this.tempo[side];
+    if (tempo && this.ticks < tempo.until) {
+        var percent = engine.getValue(tempo.deck, "rate") * engine.getValue(tempo.deck, "rateRange") * 100
+            * (engine.getValue(tempo.deck, "rate_dir") < 0 ? -1 : 1);
+        var at = this.tempoKnob(tempo.deck, engine.getParameter(tempo.deck, "rate"));
+        return NIScreens.big("TEMPO", (percent > 0 ? "+" : "") + percent.toFixed(1) + "%",
+            NIScreens.pick(this.knobs[side][0], at), frame);
+    }
     var touched = this.touched[side];
     if (touched && this.ticks < touched.until) {
         var k = touched.k;

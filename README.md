@@ -52,6 +52,12 @@ cd ~/opendj-kontrol-mappings && git pull && sh install-mac.sh
 cd ~/opendj-kontrol-mappings && git pull && sh install-mac.sh --cue-rev
 ```
 
+## Splash screen
+
+When openDJ connects, the X1 MK3 and Z1 MK2 show openDJ's logo on the middle
+screen and a turning sunrise on the others, until you press or turn something on
+that unit. That press or turn still does its job.
+
 ## X1 MK3
 
 MODE steps through **decks A+B** with effects 1+2, **C+D** with effects 3+4, and
@@ -59,7 +65,7 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 
 | Control | Does | With SHIFT |
 |---|---|---|
-| Top knobs | Dry/wet, then the three effects' amounts | Division of an effect that has one, 1/8 to 4 |
+| Top knobs | Dry/wet, then the three effects' amounts | Dry/wet: the deck's tempo. Others: division of an effect that has one, 1/8 to 4 |
 | Top buttons | Unit, then the three effects. Tap to switch, hold to have it only while held | Next effect |
 | Top knobs and buttons, mixer page | HIGH, MID, LOW, volume. Kill HIGH, MID, LOW, then headphone cue | |
 | Browse | Turn to scroll, push to load | Turn to shift key, push to reset it |
@@ -93,6 +99,11 @@ those last two are the second drop and the outro.
   tempo between them. Bass is drawn as dots, mids and highs solid.
 - **Effect screens:** one fader per knob, solid when on and dotted when off. A
   turned knob is shown large. Arrows show which way to turn to catch up.
+
+SHIFT + the dry/wet knob is a tempo fader over openDJ's tempo range, clockwise
+is faster. It picks up: after the knob has done its other job, or the tempo was
+moved on screen, turn past the current value to take over. The screen shows the
+tempo and which way to turn. Not on the mixer page.
 
 Screen titles need an openDJ build that shares them with scripts; 0.9.8 does not.
 
@@ -146,6 +157,7 @@ The displays show the loop size and the strip shows the position in the track.
 
 As of 30 December 2026:
 
+- The splash screen and the tempo knob have only been run in a simulation.
 - The newest X1 MK3 and Z1 MK2 screen layouts and the X1's music under-lights
   have only been run in a simulation.
 - X1 MK2: loop sizes shorter than a beat on its displays.
@@ -166,3 +178,6 @@ conventions of [Mixxx](https://mixxx.org).
 The screen font is [Spleen](https://github.com/fcambus/spleen) by Frederic
 Cambus (BSD-2-Clause, notice in `mappings/font.js`; `tools/make_font.py` rebuilds
 it). The screens' report layout comes from the MIT-licensed Encdr project.
+
+The splash sunrise is drawn by `tools/make_sunrise.py`; the logo on the middle
+screen is openDJ's.

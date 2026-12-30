@@ -71,6 +71,7 @@ TraktorX1MK3.init = function() {
             engine.softTakeover(eq, "parameter" + p, true);
         }
         engine.softTakeover("[Channel" + d + "]", "volume", true);
+        engine.softTakeover("[Channel" + d + "]", "rate", true);
     }
     // Start from where the controls are now, so the first press counts.
     var now = new Uint8Array(controller.getInputReport(0x01));
@@ -81,6 +82,7 @@ TraktorX1MK3.init = function() {
     this.ticks = 0;
     this.held = [[], []];
     this.division = [null, null];
+    this.tempo = [null, null];
     this.sentLights = null;
     this.connectLights();
     this.connections = this.connections.concat(NILights.follow());
@@ -160,6 +162,7 @@ TraktorX1MK3.incomingData = function(data) {
             this.cd = this.mode === this.MODE_FX34;
             this.touched = [null, null];
             this.division = [null, null];
+            this.tempo = [null, null];
             this.held = [[], []];
             this.lightAll();
         }
@@ -242,6 +245,21 @@ TraktorX1MK3.knob = function(side, k, value) {
     }
     var unit = this.unit(side);
     this.knobs[side][k] = value;
+    // SHIFT + dry/wet: the deck's tempo. The knob does one job at a time, so
+    // the other one has to be picked up again: neither ever jumps.
+    if (k === 0) {
+        var channel = this.deck(side);
+        if (this.shift) {
+            engine.softTakeoverIgnoreNextValue(unit, "mix");
+            engine.setParameter(channel, "rate", this.tempoKnob(channel, value));
+            this.tempo[side] = {deck: channel, until: this.ticks + NIScreens.HOLD};
+            this.touched[side] = null;
+            this.division[side] = null;
+            return;
+        }
+        engine.softTakeoverIgnoreNextValue(channel, "rate");
+        this.tempo[side] = null;
+    }
     // SHIFT: the division of an effect that has one.
     var effect = k > 0 ? this.effect(side, k) : null;
     var now = effect && this.shift ? engine.getValue(effect, "beats") : 0;
@@ -261,6 +279,12 @@ TraktorX1MK3.knob = function(side, k, value) {
     } else {
         engine.setParameter(unit.slice(0, -1) + "_Effect" + k + "]", "meta", value);
     }
+};
+
+// Between the knob and the deck's rate, so that clockwise is faster whichever
+// way openDJ's own tempo fader runs. Works in both directions.
+TraktorX1MK3.tempoKnob = function(deck, value) {
+    return engine.getValue(deck, "rate_dir") < 0 ? 1 - value : value;
 };
 
 TraktorX1MK3.effect = function(side, n) {

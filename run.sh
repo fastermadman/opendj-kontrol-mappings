@@ -25,5 +25,8 @@ if [ -n "$cue_rev" ]; then
   echo "TraktorX1MK3.CUE_REV = true;" >> "$out/Traktor-Kontrol-X1-MK3.js"
 fi
 cat "$here/lights.js" "$here/font.js" "$here/screens.js" "$here/z1-screens.js" >> "$out/Traktor-Kontrol-Z1-MK2.js"
+for unit in X1-MK3 Z1-MK2; do
+  cat "$here/splash-art.js" "$here/splash.js" >> "$out/Traktor-Kontrol-$unit.js"
+done
 cp "$here/Traktor-Kontrol-X1-MK2.js" "$here/Traktor Kontrol X1 MK2.opendj-mapping" "$out/"
 open -n --env "OPENDJ_CONTROLLERS=$out" "$app"
