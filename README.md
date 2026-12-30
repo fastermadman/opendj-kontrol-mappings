@@ -1,5 +1,9 @@
 # Traktor Kontrol mappings for openDJ
 
+<p align="center">
+  <img src="docs/hero.svg" width="440" height="164" alt="Plug in the unit, double-click Start openDJ, load a song, push play, see the next drop coming">
+</p>
+
 Controller scripts for Native Instruments units on
 [openDJ](https://github.com/openwave-studio/opendj), macOS. The X1 MK3 and Z1
 MK2 also get their screens and under-lights.
@@ -179,5 +183,7 @@ The screen font is [Spleen](https://github.com/fcambus/spleen) by Frederic
 Cambus (BSD-2-Clause, notice in `mappings/font.js`; `tools/make_font.py` rebuilds
 it). The screens' report layout comes from the MIT-licensed Encdr project.
 
-The splash sunrise is drawn by `tools/make_sunrise.py`; its icons are from
+The icons in the splash screen and in the animation at the top are from
 [Lucide](https://lucide.dev) (ISC, notice in `mappings/splash-art.js`).
+`tools/make_sunrise.py` draws the splash sunrise and `tools/make_hero.py` the
+animation.
