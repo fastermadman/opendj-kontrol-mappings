@@ -17,7 +17,7 @@ NISplash.NAME = ["Faster Madman", "aka", "dr. Warte:mal"];
 // name, last, stands longer.
 NISplash.STILL = 11;
 NISplash.STEP = 16;
-NISplash.EXTRA = 10;
+NISplash.EXTRA = 5;
 // How far a knob or fader has to move (of 4095), so that jitter doesn't count.
 NISplash.TURNED = 40;
 // The sunrise: frames of 1024 bytes, one a tick of 100 ms. These many rise
@@ -119,9 +119,10 @@ NISplash.sunrise = function(ticks) {
     var n = ticks < this.RISE ? ticks :
         this.RISE + (ticks - this.RISE) % (this.FRAMES - this.RISE);
     var art = this.bytes(), buf = NIScreens.buffer();
-    // NIScreens.show lights what is not set in the buffer.
+    // NIScreens.show lights what is not set in the buffer: a dark sun with
+    // light lines.
     for (var i = 0; i < 1024; i++) {
-        buf[i] = ~art[n * 1024 + i] & 0xFF;
+        buf[i] = art[n * 1024 + i];
     }
     return buf;
 };
