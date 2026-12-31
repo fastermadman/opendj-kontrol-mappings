@@ -7,8 +7,7 @@
 // (https://github.com/openwave-studio/opendj), which was written from the X1 MK3's published HID
 // report layout (input report 0x01, LED report 0x80) and Native
 // Instruments' manual. The five displays are drawn by x1-screens.js and
-// screens.js (report layout from the MIT-licensed Encdr project), which run.sh
-// appends.
+// screens.js (report layout from the Encdr project), which run.sh appends.
 //
 // Input report 0x01 (byte 0 is the ID), measured on an X1 MK3 (17cc:2200):
 //   byte 1  SHIFT 01, PLAY L 02, SYNC L 04, PLAY R 08, SYNC R 10, CUE L 20,

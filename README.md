@@ -178,7 +178,9 @@ conventions of [Mixxx](https://mixxx.org).
 
 The screen font is [Spleen](https://github.com/fcambus/spleen) by Frederic
 Cambus (BSD-2-Clause, notice in `mappings/font.js`; `tools/make_font.py` rebuilds
-it). The screens' report layout comes from the MIT-licensed Encdr project.
+it). The screens' report layout comes from the
+[Encdr](https://github.com/RufusIbiza/Encdr) project (GPL-3.0-or-later; releases
+before August 2026 were MIT or Apache-2.0). No Encdr code is included.
 
 The icons in the splash screen and in the animation at the top are from
 [Lucide](https://lucide.dev) (ISC, notice in `mappings/splash-art.js`).
