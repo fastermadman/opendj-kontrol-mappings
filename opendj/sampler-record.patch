@@ -1,0 +1,366 @@
+diff --git a/crates/app/src/sampler.rs b/crates/app/src/sampler.rs
+index 188cc91b..be3a41a4 100644
+--- a/crates/app/src/sampler.rs
++++ b/crates/app/src/sampler.rs
+@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
+ use std::time::{Duration, Instant};
+ 
+ use opendj_control::{ControlHandle, ControlRegistry};
+-use opendj_engine::sampler::{sampler_group, Sample as Audio, NUM_SAMPLERS, SAMPLE_NAMES};
++use opendj_engine::sampler::{sampler_group, Recorded, Sample as Audio, NUM_SAMPLERS, SAMPLE_NAMES};
+ use opendj_engine::{AudioEngine, SampleSource};
+ use serde_json::{json, Map, Value};
+ use slint::{ComponentHandle, DataTransfer, Image, ModelRc, SharedString, VecModel, Weak};
+@@ -530,6 +530,9 @@ struct Slot {
+ }
+ 
+ pub struct Sampler {
++    /// The engine's rate and what recording pads send.
++    recording: Option<(u32, rtrb::Consumer<Recorded>)>,
++    take: Vec<[f32; 2]>,
+     app: Weak<AppWindow>,
+     engine: Rc<AudioEngine>,
+     browser: Rc<RefCell<Browser>>,
+@@ -557,6 +560,29 @@ pub struct Sampler {
+     store_rx: Receiver<StoreNews>,
+ }
+ 
++/// Writes a take to a new WAV file in `dir`; returns its name and path.
++fn write_take(dir: &Path, rate: u32, take: &[[f32; 2]]) -> Result<(String, PathBuf), String> {
++    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
++    let stamp = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |d| d.as_millis());
++    let name = format!("Rec {}", stamp % 100_000_000);
++    let path = dir.join(format!("rec-{stamp}.wav"));
++    let spec = hound::WavSpec {
++        channels: 2,
++        sample_rate: rate,
++        bits_per_sample: 16,
++        sample_format: hound::SampleFormat::Int,
++    };
++    let mut wav = hound::WavWriter::create(&path, spec).map_err(|e| e.to_string())?;
++    for v in take.iter().flatten() {
++        wav.write_sample((v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
++            .map_err(|e| e.to_string())?;
++    }
++    wav.finalize().map_err(|e| e.to_string())?;
++    Ok((name, path))
++}
++
+ impl Sampler {
+     pub fn install(
+         app: &AppWindow,
+@@ -591,7 +617,10 @@ impl Sampler {
+         let (picked_tx, picked_rx) = mpsc::channel();
+         let (import_tx, import_rx) = mpsc::channel();
+         let (store_tx, store_rx) = mpsc::channel();
++        let recording = engine.take_sample_recording();
+         let s = Rc::new(RefCell::new(Sampler {
++            recording,
++            take: Vec::new(),
+             app: app.as_weak(),
+             engine,
+             browser,
+@@ -665,6 +694,7 @@ impl Sampler {
+     /// Answers loads and file dialogs, controllers' load and eject, and
+     /// saves level and mode changes once they settle.
+     pub fn poll(&mut self) {
++        self.drain_recording();
+         while let Ok(l) = self.loaded_rx.try_recv() {
+             self.finish(l);
+         }
+@@ -711,6 +741,40 @@ impl Sampler {
+         }
+     }
+ 
++    /// Keeps what a recording pad hears and, when it ends, saves it as a
++    /// file and puts that on the pad.
++    fn drain_recording(&mut self) {
++        let Some((rate, rx)) = &mut self.recording else {
++            return;
++        };
++        let rate = *rate;
++        let mut ended = None;
++        while let Ok(r) = rx.pop() {
++            match r {
++                Recorded::Frame(f) => self.take.push(f),
++                Recorded::End(slot) => {
++                    ended = Some(slot);
++                    break;
++                }
++            }
++        }
++        let Some(slot) = ended else {
++            return;
++        };
++        let take = std::mem::take(&mut self.take);
++        // Beside the packs, so it isn't listed as one.
++        let Some(dir) = self.dir.as_ref().and_then(|d| d.parent()) else {
++            return;
++        };
++        if take.is_empty() {
++            return;
++        }
++        match write_take(&dir.join("sampler-recordings"), rate, &take) {
++            Ok((name, path)) => self.put(slot, Some(Sample::new(name, SampleSource::File(path)))),
++            Err(e) => self.engine.alert(format!("The recording couldn't be saved: {e}")),
++        }
++    }
++
+     fn pack(&self) -> &Pack {
+         &self.packs[self.pack]
+     }
+diff --git a/crates/engine/src/engine.rs b/crates/engine/src/engine.rs
+index bf3608c3..0a20f1e0 100644
+--- a/crates/engine/src/engine.rs
++++ b/crates/engine/src/engine.rs
+@@ -1261,6 +1261,13 @@ impl Engine {
+         self.preview_input.take()
+     }
+ 
++    /// The app's end of what sampler pads record; there is one.
++    pub(crate) fn take_sample_recording(
++        &mut self,
++    ) -> Option<rtrb::Consumer<crate::sampler::Recorded>> {
++        self.samplers.take_recorded()
++    }
++
+     /// The other end of the sampler's queues; there is only one.
+     pub(crate) fn take_sampler_input(&mut self) -> Option<SamplerInput> {
+         self.sampler_input.take()
+@@ -3384,6 +3391,18 @@ impl Engine {
+                 }
+             }
+         }
++        // A recording sampler pad hears the mix or an input.
++        match self.samplers.recording() {
++            Some(0) if self.last_main_len > 0 && !self.protected_loaded() => {
++                self.samplers.feed(&self.last_main[..self.last_main_len]);
++            }
++            Some(k) if k > 0 => {
++                if let Some(input) = self.inputs.get(k - 1) {
++                    self.samplers.feed(&input.raw[..frames]);
++                }
++            }
++            _ => {}
++        }
+         // The Remix deck plays its source's channel after the source's EQ,
+         // so it comes after every other deck in the frame loop.
+         let remix_at = self.remix_deck();
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+index 5659dbeb..87c20061 100644
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -213,6 +213,7 @@ pub struct AudioEngine {
+     /// Counts each slot's sample requests, so a file still decoding for an
+     /// earlier one is dropped.
+     sample_generation: Arc<[AtomicU64; sampler::NUM_SAMPLERS]>,
++    sample_recording: Mutex<Option<rtrb::Consumer<sampler::Recorded>>>,
+     rate: f64,
+     /// Runs audio plugins in the effect slots, when the helper is installed.
+     plugins: Option<plugins::PluginHost>,
+@@ -318,6 +319,7 @@ impl AudioEngine {
+         let spectrum_feed = engine.take_spectrum_feed();
+         let preview = engine.take_preview_input().expect("preview input");
+         let samplers = engine.take_sampler_input().expect("sampler input");
++        let sample_recording = Mutex::new(engine.take_sample_recording());
+         let visual = engine.visual_positions();
+         let plugin_link = engine.take_plugin_link().expect("plugin link");
+         let notes = (0..inputs::NUM_INSTRUMENTS)
+@@ -382,6 +384,7 @@ impl AudioEngine {
+             preview_generation: Arc::default(),
+             samplers: Arc::new(Mutex::new(samplers)),
+             sample_generation: Arc::default(),
++            sample_recording,
+             rate,
+             plugins,
+             notes,
+@@ -825,6 +828,13 @@ impl AudioEngine {
+     /// can't be read, or is too long, leaves the slot as it was, and
+     /// `done` hears why. `done` gets the sample's length in seconds, and
+     /// isn't called when a later request for the slot overtook this one.
++    pub fn take_sample_recording(
++        &self,
++    ) -> Option<(u32, rtrb::Consumer<sampler::Recorded>)> {
++        let rx = self.sample_recording.lock().ok()?.take()?;
++        Some((self.rate as u32, rx))
++    }
++
+     pub fn set_sample(
+         &self,
+         slot: usize,
+diff --git a/crates/engine/src/sampler.rs b/crates/engine/src/sampler.rs
+index 6c156209..9b1958c8 100644
+--- a/crates/engine/src/sampler.rs
++++ b/crates/engine/src/sampler.rs
+@@ -151,6 +151,12 @@ fn too_long(path: &Path) -> String {
+     )
+ }
+ 
++/// What a recording pad sends the app: its sound, then the pad it was for.
++pub enum Recorded {
++    Frame([f32; 2]),
++    End(usize),
++}
++
+ /// The app's end of the sampler's queues.
+ pub(crate) struct SamplerInput {
+     samples: rtrb::Producer<(usize, Option<Arc<Sample>>)>,
+@@ -183,6 +189,8 @@ struct Player {
+     mode: ControlHandle,
+     repeat: ControlHandle,
+     loaded: ControlHandle,
++    /// On while this pad records.
++    record: ControlHandle,
+     duration: ControlHandle,
+     volume: ControlHandle,
+     pregain: ControlHandle,
+@@ -224,6 +232,13 @@ pub(crate) struct Samplers {
+     active: bool,
+     incoming: rtrb::Consumer<(usize, Option<Arc<Sample>>)>,
+     done: rtrb::Producer<Arc<Sample>>,
++    /// What recording pads hear: 0 the main mix, else 1 + an input.
++    record_input: ControlHandle,
++    /// The pad recording, and the frames it may still take.
++    recording: Option<(usize, usize)>,
++    recorded: rtrb::Producer<Recorded>,
++    recorded_rx: Option<rtrb::Consumer<Recorded>>,
++    max_frames: usize,
+ }
+ 
+ impl Samplers {
+@@ -261,6 +276,7 @@ impl Samplers {
+                     mode: reg.create(g, "play_mode", 0.0, 0.0, 3.0, Behavior::Free),
+                     repeat: reg.toggle(g, "repeat"),
+                     loaded,
++                    record: reg.toggle(g, "record"),
+                     duration,
+                     volume: reg.create(g, "volume", 1.0, 0.0, 1.0, Behavior::Linear),
+                     pregain: reg.create(g, "pregain", 1.0, 0.0, 2.0, Behavior::CenteredOnDefault),
+@@ -271,9 +287,26 @@ impl Samplers {
+             .collect();
+         let (samples, incoming) = rtrb::RingBuffer::new(NUM_SAMPLERS * 2);
+         let (done, done_rx) = rtrb::RingBuffer::new(NUM_SAMPLERS * 4);
++        let (recorded, recorded_rx) = rtrb::RingBuffer::new(2 * sample_rate as usize);
++        // Tells a controller script that pads can record.
++        reg.indicator("[Master]", "sampler_can_record", 1.0)
++            .set_bool(true);
++        let record_input = reg.create(
++            "[Master]",
++            "sampler_record_input",
++            0.0,
++            0.0,
++            crate::inputs::NUM_INPUTS as f64,
++            Behavior::Free,
++        );
+         (
+             Self {
+                 players,
++                record_input,
++                recording: None,
++                recorded,
++                recorded_rx: Some(recorded_rx),
++                max_frames: (MAX_SAMPLE_SECONDS * sample_rate) as usize - 1,
+                 // About 5 ms to settle.
+                 glide: (1.0 / (0.005 * sample_rate)).min(1.0) as f32,
+                 active: false,
+@@ -287,6 +320,57 @@ impl Samplers {
+         )
+     }
+ 
++    /// The app's end of what pads record; there is one.
++    pub(crate) fn take_recorded(&mut self) -> Option<rtrb::Consumer<Recorded>> {
++        self.recorded_rx.take()
++    }
++
++    /// The input a recording pad hears (0 the main mix), while one records.
++    pub(crate) fn recording(&self) -> Option<usize> {
++        self.recording?;
++        Some(
++            self.record_input
++                .get()
++                .round()
++                .clamp(0.0, crate::inputs::NUM_INPUTS as f64) as usize,
++        )
++    }
++
++    /// Takes a buffer of what the recording pad hears.
++    pub(crate) fn feed(&mut self, audio: &[[f32; 2]]) {
++        let Some((n, left)) = &mut self.recording else {
++            return;
++        };
++        for &f in audio.iter().take(*left) {
++            // Room is kept for the End that follows.
++            if self.recorded.slots() < 2 {
++                break;
++            }
++            let _ = self.recorded.push(Recorded::Frame(f));
++            *left -= 1;
++        }
++        if *left == 0 {
++            self.players[*n].record.set_bool(false);
++        }
++    }
++
++    /// Starts and ends recordings as the pads' controls ask, one at a time.
++    fn follow_record(&mut self) {
++        if let Some((n, _)) = self.recording {
++            if !self.players[n].record.get_bool()
++                && self.recorded.push(Recorded::End(n)).is_ok()
++            {
++                self.recording = None;
++            }
++        }
++        if self.recording.is_none() {
++            if let Some(n) = self.players.iter().position(|p| p.record.get_bool()) {
++                self.players[n].cut();
++                self.recording = Some((n, self.max_frames));
++            }
++        }
++    }
++
+     /// Reads the controls and new samples before a buffer.
+     pub(crate) fn update(&mut self) {
+         while let Ok((n, sample)) = self.incoming.pop() {
+@@ -342,6 +426,7 @@ impl Samplers {
+                 p.gain = p.target;
+             }
+         }
++        self.follow_record();
+         self.active = self.players.iter().any(|p| p.playing || p.tail.is_some());
+     }
+ 
+@@ -518,6 +603,32 @@ fn sound(n: usize, sr: f32) -> Vec<f32> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_pad_records_until_told_to_stop() {
++        let (reg, mut s, _input) = samplers();
++        let mut rx = s.take_recorded().unwrap();
++        let record = reg.get("[Sampler9]", "record").unwrap();
++        record.set_bool(true);
++        s.update();
++        assert_eq!(s.recording(), Some(0));
++        s.feed(&[[0.5; 2]; 64]);
++        record.set_bool(false);
++        s.update();
++        assert_eq!(s.recording(), None);
++        let mut frames = 0;
++        let mut end = None;
++        while let Ok(r) = rx.pop() {
++            match r {
++                Recorded::Frame(f) => {
++                    assert_eq!(f, [0.5; 2]);
++                    frames += 1;
++                }
++                Recorded::End(n) => end = Some(n),
++            }
++        }
++        assert_eq!((frames, end), (64, Some(8)));
++    }
++
+     const RATE: f64 = 48_000.0;
+ 
+     fn samplers() -> (Arc<ControlRegistry>, Samplers, SamplerInput) {

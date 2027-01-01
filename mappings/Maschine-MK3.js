@@ -1,6 +1,17 @@
 // Maschine MK3: openDJ's Looper on Group H, played from the pads.
 //
-// The Looper takes deck D (4). Group A-G leave the pads; the loops keep going.
+// The Looper takes deck D (4). Groups A-G leave the pads; the loops keep going.
+//
+// SAMPLING: the pads are openDJ's 16 sampler pads.
+//
+//   pad                play it
+//   REC, then a pad    record onto it; the same pad or REC again stops
+//   SHIFT + REC        what gets recorded: mix, mic, aux, instrument
+//   ERASE + pad        empty it
+//
+// Recording needs openDJ built with opendj/sampler-record.patch.
+//
+// Group H: the pads are the Looper's.
 //
 //   pads 1-4 (bottom)  layer 1-4: record, overdub, play
 //   pads 5-8           mute that layer
@@ -27,12 +38,13 @@ MaschineMK3.CH = "[Channel4]";
 
 // [byte of report 0x01, bit].
 MaschineMK3.B = {
-    SHIFT: [1, 0x40], ERASE: [6, 0x04], PLAY: [6, 0x20], STOP: [6, 0x80],
+    SHIFT: [1, 0x40], ERASE: [6, 0x04], PLAY: [6, 0x20], REC: [6, 0x40], STOP: [6, 0x80],
+    SAMPLING: [7, 0x08],
     A: [2, 0x01], B: [2, 0x02], C: [2, 0x04], D: [2, 0x08],
     E: [2, 0x10], F: [2, 0x20], G: [2, 0x40], H: [2, 0x80],
 };
 // Byte of report 0x80's data.
-MaschineMK3.L = {GROUP_H: 36, ERASE: 38, PLAY: 41, STOP: 43};
+MaschineMK3.L = {SAMPLING: 5, GROUP_H: 36, ERASE: 38, PLAY: 41, REC: 42, STOP: 43};
 MaschineMK3.LIGHT = {OFF: 0, DIM: 8, ON: 63};
 MaschineMK3.C = {OFF: 0, RED: 1, ORANGE: 2, YELLOW: 4, GREEN: 7, CYAN: 9, BLUE: 11, VIOLET: 13, WHITE: 17};
 // [LooperN],layerK_state.
@@ -42,7 +54,9 @@ MaschineMK3.LENGTHS = [1, 2, 4, 8];
 MaschineMK3.INPUT_COLORS = [17, 1, 7, 13];
 
 MaschineMK3.init = function(_id) {
-    this.looper = false; // Group H picked: the pads are the Looper's.
+    this.mode = null; // "looper" or "sampler": whose the pads are.
+    this.armed = false; // REC pressed: the next pad records.
+    this.recording = null; // The sampler pad recording.
     this.buttons = {};
     this.pressed = new Array(16).fill(false);
     this.holding = {}; // pad -> control to let go of
@@ -86,10 +100,15 @@ MaschineMK3.press = function(name) {
     if (name === "H") {
         this.pickLooper();
     } else if (name.length === 1) {
-        this.looper = false;
-    } else if (this.looper && name === "PLAY") {
+        this.mode = null;
+        this.armed = false;
+    } else if (name === "SAMPLING") {
+        this.mode = "sampler";
+    } else if (this.mode === "sampler" && name === "REC") {
+        this.pressRec();
+    } else if (this.mode === "looper" && name === "PLAY") {
         engine.setValue(this.CH, "play", engine.getValue(this.CH, "play") > 0 ? 0 : 1);
-    } else if (this.looper && name === "STOP") {
+    } else if (this.mode === "looper" && name === "STOP") {
         engine.setValue(this.CH, "play", 0);
     }
 };
@@ -103,14 +122,54 @@ MaschineMK3.pickLooper = function() {
         }
         engine.setValue(this.G, "enabled", 1);
     }
-    this.looper = true;
+    this.mode = "looper";
+    this.armed = false;
+};
+
+MaschineMK3.canRecord = function() {
+    return engine.getValue("[Master]", "sampler_can_record") > 0;
+};
+
+MaschineMK3.sampler = function(pad) {
+    return "[Sampler" + (pad + 1) + "]";
+};
+
+MaschineMK3.pressRec = function() {
+    if (this.buttons.SHIFT) {
+        const now = Math.round(engine.getValue("[Master]", "sampler_record_input"));
+        engine.setValue("[Master]", "sampler_record_input", (now + 1) % 4);
+    } else if (this.recording !== null) {
+        this.stopRecording();
+    } else if (this.canRecord()) {
+        this.armed = !this.armed;
+    }
+};
+
+MaschineMK3.stopRecording = function() {
+    engine.setValue(this.sampler(this.recording), "record", 0);
+    this.recording = null;
+};
+
+MaschineMK3.samplerPad = function(pad) {
+    const g = this.sampler(pad);
+    if (this.recording === pad) {
+        this.stopRecording();
+    } else if (this.buttons.ERASE) {
+        this.holdOn(pad, g, "eject");
+    } else if (this.armed) {
+        this.armed = false;
+        engine.setValue(g, "record", 1);
+        this.recording = pad;
+    } else {
+        this.holdOn(pad, g, "cue_gotoandplay");
+    }
 };
 
 MaschineMK3.onKnobs = function(data) {
     const now = [0, 1, 2, 3].map((k) => data[12 + 2 * k] | (data[13 + 2 * k] << 8));
     const before = this.knobs;
     this.knobs = now;
-    if (!before || !this.looper) {
+    if (!before || this.mode !== "looper") {
         return;
     }
     for (let k = 0; k < 4; k++) {
@@ -156,7 +215,11 @@ MaschineMK3.padNumber = function(raw) {
 };
 
 MaschineMK3.padDown = function(pad) {
-    if (!this.looper) {
+    if (this.mode === "sampler") {
+        this.samplerPad(pad);
+        return;
+    }
+    if (this.mode !== "looper") {
         return;
     }
     const layer = "layer" + (pad % 4 + 1);
@@ -182,13 +245,17 @@ MaschineMK3.padDown = function(pad) {
 
 // The Looper's buttons act on the press and need letting go.
 MaschineMK3.hold = function(pad, key) {
-    this.holding[pad] = key;
-    engine.setValue(this.G, key, 1);
+    this.holdOn(pad, this.G, key);
+};
+
+MaschineMK3.holdOn = function(pad, group, key) {
+    this.holding[pad] = [group, key];
+    engine.setValue(group, key, 1);
 };
 
 MaschineMK3.padUp = function(pad) {
     if (this.holding[pad]) {
-        engine.setValue(this.G, this.holding[pad], 0);
+        engine.setValue(this.holding[pad][0], this.holding[pad][1], 0);
         delete this.holding[pad];
     }
 };
@@ -231,19 +298,48 @@ MaschineMK3.padLight = function(pad) {
     return lit(C.VIOLET, false);
 };
 
+MaschineMK3.samplerLight = function(pad) {
+    const C = this.C;
+    const g = this.sampler(pad);
+    if (this.recording === pad) {
+        return [C.RED, Date.now() % 400 < 200 ? 3 : 1];
+    }
+    if (engine.getValue(g, "play_indicator") > 0) {
+        return [C.GREEN, 3];
+    }
+    if (engine.getValue(g, "track_loaded") > 0) {
+        return [C.CYAN, this.pressed[pad] ? 3 : 1];
+    }
+    return this.armed ? [C.RED, 0] : [C.WHITE, 0];
+};
+
 MaschineMK3.refresh = function() {
     // A track loaded on deck D takes it back from the Looper.
     const on = engine.getValue(this.G, "enabled") > 0;
-    if (!on) {
-        this.looper = false;
+    if (!on && this.mode === "looper") {
+        this.mode = null;
+    }
+    // openDJ ends a recording itself after a minute.
+    if (this.recording !== null && engine.getValue(this.sampler(this.recording), "record") <= 0) {
+        this.recording = null;
     }
     const buttons = new Array(62).fill(0);
     const playing = engine.getValue(this.CH, "play") > 0;
     buttons[this.L.GROUP_H] = Date.now() < this.refused ? this.C.RED * 4 + 3 :
-        this.looper ? this.C.WHITE * 4 + 3 :
+        this.mode === "looper" ? this.C.WHITE * 4 + 3 :
             on && playing ? this.C.GREEN * 4 + 1 : this.C.WHITE * 4;
     const pads = new Array(41).fill(0);
-    if (this.looper) {
+    buttons[this.L.SAMPLING] = this.C.WHITE * 4 + (this.mode === "sampler" ? 3 : 0);
+    if (this.mode === "sampler") {
+        buttons[this.L.ERASE] = this.buttons.ERASE ? this.LIGHT.ON : this.LIGHT.DIM;
+        buttons[this.L.REC] = this.armed || this.recording !== null ? this.LIGHT.ON :
+            this.canRecord() ? this.LIGHT.DIM : this.LIGHT.OFF;
+        for (let raw = 0; raw < 16; raw++) {
+            const [color, bright] = this.samplerLight(this.padNumber(raw));
+            pads[25 + raw] = color * 4 + bright;
+        }
+    }
+    if (this.mode === "looper") {
         buttons[this.L.ERASE] = this.buttons.ERASE ? this.LIGHT.ON : this.LIGHT.DIM;
         buttons[this.L.PLAY] = playing ? this.LIGHT.ON : this.LIGHT.DIM;
         buttons[this.L.STOP] = this.LIGHT.DIM;

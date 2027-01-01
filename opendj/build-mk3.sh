@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build openDJ with the Maschine MK3 screen views and start it. Your installed
+# Build openDJ with the Maschine MK3 screen views and sampler recording, and start it. Your installed
 # openDJ apps are not changed. The first build takes a long time.
 #
 #   sh opendj/build-mk3.sh [--cue-rev]
@@ -17,5 +17,6 @@ git cat-file -e "$commit" 2>/dev/null || git fetch origin
 git checkout -q -f "$commit"
 rm -f crates/screens/src/mk3.rs
 git apply "$here/mk3-screens.patch"
+git apply "$here/sampler-record.patch"
 cargo build --release -p opendj
 OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh" "$@"

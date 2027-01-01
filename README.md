@@ -212,6 +212,21 @@ and with `sh opendj/build-mk3.sh`. Not yet tried on the unit.
 Loops follow the tempo but change pitch with it: openDJ's looper has no key
 lock yet.
 
+## Maschine MK3 sampling (SAMPLING button)
+
+The pads become openDJ's 16 sampler pads. Playing and erasing work with any
+openDJ; **recording needs `sh opendj/build-mk3.sh`**. Not yet tried on the unit.
+
+| Control | Job |
+|---|---|
+| Pad | Play it |
+| REC, then a pad | Record onto it; the same pad or REC again stops (60 s at most) |
+| SHIFT + REC | Record from the mix, mic, aux or instrument (starts on the mix) |
+| ERASE + pad | Empty it |
+
+Recordings are saved as WAV files and stay on their pads in the sample pack
+that was chosen when you recorded.
+
 ## Maschine MK3 screens (new look)
 
 openDJ's own screen views are fixed, so this needs openDJ built from source with
