@@ -1,0 +1,21 @@
+#!/bin/sh
+# Build openDJ with the Maschine MK3 screen views and start it. Your installed
+# openDJ apps are not changed. The first build takes a long time.
+#
+#   sh opendj/build-mk3.sh
+set -e
+commit=a2a9b6a6   # openDJ main, 2027-01-01
+here="$(cd "$(dirname "$0")" && pwd)"
+src="${OPENDJ_SOURCE:-$HOME/Developer/opendj-mk3}"
+for tool in git cargo cmake; do
+  command -v "$tool" >/dev/null || { echo "$tool is missing. Run: brew install $tool" >&2; exit 1; }
+done
+[ -d "$src" ] || git clone https://github.com/openwave-studio/opendj.git "$src"
+cd "$src"
+git cat-file -e "$commit" 2>/dev/null || git fetch origin
+# This clone only holds the patched build: reset it and apply the patch again.
+git checkout -q -f "$commit"
+rm -f crates/screens/src/mk3.rs
+git apply "$here/mk3-screens.patch"
+cargo build --release -p opendj
+OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh"

@@ -1,0 +1,765 @@
+diff --git a/crates/app/src/main.rs b/crates/app/src/main.rs
+index 2d86ce2..3188679 100644
+--- a/crates/app/src/main.rs
++++ b/crates/app/src/main.rs
+@@ -1416,6 +1416,44 @@ fn run(graphics: Rc<graphics::Choice>) -> Result<(), Box<dyn std::error::Error>>
+                 })
+             },
+         )));
++        // Their bar countdown and phrase blocks, phrases found once a track.
++        let loaded = engine.loaded_tracks();
++        type Found = (usize, Vec<(f64, opendj_engine::phrases::PhraseKind)>);
++        let found: std::sync::Mutex<std::collections::HashMap<usize, Found>> = Default::default();
++        opendj_controllers::waves::set_beat_source(Some(std::sync::Arc::new(
++            move |deck, seconds| {
++                let track = loaded
++                    .read()
++                    .ok()
++                    .and_then(|l| l.get(deck).cloned().flatten())?;
++                let mut found = found.lock().ok()?;
++                let id = std::sync::Arc::as_ptr(&track) as usize;
++                let entry = found.entry(deck).or_default();
++                if entry.0 != id || entry.1.is_empty() {
++                    *entry = (id, beat_counter::track_phrases(&track));
++                }
++                let phrases = &entry.1;
++                let count = beat_counter::count(&track, seconds, phrases)?;
++                let ends = phrases.iter().skip(1).map(|p| p.0).chain([track.duration]);
++                Some(opendj_controllers::waves::Beats {
++                    bar_in_group: count.bar_in_group,
++                    bars_left: count.bars_left,
++                    bars_total: if count.bars_left > 0 && count.bar_in_phrase > 0 {
++                        count.bar_in_phrase - 1 + count.bars_left
++                    } else {
++                        0
++                    },
++                    blocks: phrases
++                        .iter()
++                        .zip(ends)
++                        .map(|(&(start, kind), end)| {
++                            let name = beat_counter::kind_name(kind).to_string();
++                            (start, end, name, beat_counter::bar_color(kind))
++                        })
++                        .collect(),
++                })
++            },
++        )));
+         // And their cover art, as a small JPEG.
+         let loaded = engine.loaded_tracks();
+         opendj_controllers::waves::set_cover_source(Some(std::sync::Arc::new(
+diff --git a/crates/controllers/src/display.rs b/crates/controllers/src/display.rs
+index 264890b..a2137c5 100644
+--- a/crates/controllers/src/display.rs
++++ b/crates/controllers/src/display.rs
+@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
+ 
+ use opendj_control::ControlRegistry;
+ use opendj_mapping::device::Via;
+-use opendj_screens::view::{Deck, Knob, State};
++use opendj_screens::view::{Block, Deck, Knob, State};
+ use opendj_screens::{encode, render, Format, Frame, Pixels, Theme, View};
+ use serde_json::Value;
+ 
+@@ -106,7 +106,13 @@ pub(crate) struct Screen {
+     pub(crate) sink: Sink,
+     /// The deck's track as last seen, to fetch its cover and waveform again
+     /// only when it changes.
+-    track: (String, f64),
++    decks: [DeckCache; 4],
++}
++
++/// What is fetched once per track.
++#[derive(Default)]
++struct DeckCache {
++    track: Option<(String, f64)>,
+     cover: Option<Frame>,
+     waveform: Vec<[u8; 4]>,
+ }
+@@ -132,9 +138,7 @@ impl Screen {
+             last: None,
+             due: Instant::now(),
+             sink,
+-            track: (String::new(), -1.0),
+-            cover: None,
+-            waveform: Vec::new(),
++            decks: Default::default(),
+         }
+     }
+ 
+@@ -192,6 +196,9 @@ impl Screen {
+         let mut state = State::default();
+         match self.def.view {
+             View::Deck | View::Jog | View::Waveform => state.deck = self.deck(registry, n),
++            View::Mk3Jogs | View::Mk3Decks => {
++                state.decks = (1..=4).map(|n| self.deck(registry, n)).collect();
++            }
+             View::Fx => {
+                 let unit = format!("[EffectRack1_EffectUnit{n}]");
+                 state.heading = format!("FX {n}");
+@@ -252,13 +259,14 @@ impl Screen {
+         let title = crate::texts::text(&g, "title");
+         let loaded = get(registry, &g, "track_loaded") > 0.0;
+         // A new track: its cover and waveform, once.
+-        if self.track != (title.clone(), duration) {
+-            self.track = (title.clone(), duration);
+-            self.cover = loaded.then(|| cover(&g)).flatten();
+-            self.waveform = if loaded { slices(&g) } else { Vec::new() };
+-        } else if loaded && self.waveform.is_empty() {
++        let cache = &mut self.decks[usize::from(n - 1)];
++        if cache.track != Some((title.clone(), duration)) {
++            cache.track = Some((title.clone(), duration));
++            cache.cover = loaded.then(|| cover(&g)).flatten();
++            cache.waveform = if loaded { slices(&g) } else { Vec::new() };
++        } else if loaded && cache.waveform.is_empty() {
+             // Analysis may still be running: ask again now and then.
+-            self.waveform = slices(&g);
++            cache.waveform = slices(&g);
+         }
+         let cues = (1..=16)
+             .filter(|k| get(registry, &g, &format!("hotcue_{k}_enabled")) > 0.0)
+@@ -275,19 +283,46 @@ impl Screen {
+                 })
+             })
+             .collect();
++        let position = get(registry, &g, "playposition");
++        let beats = loaded
++            .then(|| crate::waves::beats_for_deck(usize::from(n - 1), position * duration))
++            .flatten()
++            .unwrap_or_default();
++        let blocks = beats
++            .blocks
++            .iter()
++            .filter(|_| duration > 0.0)
++            .map(|(start, end, name, rgb)| Block {
++                start: (start / duration).clamp(0.0, 1.0),
++                end: (end / duration).clamp(0.0, 1.0),
++                name: name.clone(),
++                colour: [(rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8],
++            })
++            .collect();
++        let direction = if get(registry, &g, "rate_dir") < 0.0 {
++            -1.0
++        } else {
++            1.0
++        };
+         Deck {
++            rate_pct: get(registry, &g, "rate") * get(registry, &g, "rateRange") * direction * 100.0,
++            key_shift: get(registry, &g, "pitch").round() as i32,
++            bar_in_group: beats.bar_in_group,
++            bars_left: beats.bars_left,
++            bars_total: beats.bars_total,
++            blocks,
+             number: n,
+             loaded,
+             title,
+             artist: crate::texts::text(&g, "artist"),
+             bpm: get(registry, &g, "bpm"),
+             key: crate::texts::text(&g, "key"),
+-            position: get(registry, &g, "playposition"),
++            position,
+             duration,
+             playing: get(registry, &g, "play") > 0.0,
+-            waveform: self.waveform.clone(),
++            waveform: cache.waveform.clone(),
+             rate: WAVE_RATE,
+-            cover: self.cover.clone(),
++            cover: cache.cover.clone(),
+             cues,
+         }
+     }
+diff --git a/crates/controllers/src/waves.rs b/crates/controllers/src/waves.rs
+index cccdfa8..11cf565 100644
+--- a/crates/controllers/src/waves.rs
++++ b/crates/controllers/src/waves.rs
+@@ -50,6 +50,31 @@ pub fn set_cover_source(source: Option<CoverSource>) {
+     *COVER_SOURCE.write().unwrap() = source;
+ }
+ 
++/// Where a deck (0 for deck 1) is in its bars and phrases at `seconds`:
++/// for the screens' bar countdown and phrase blocks.
++#[derive(Clone, Debug, Default)]
++pub struct Beats {
++    pub bar_in_group: i64,
++    pub bars_left: i64,
++    pub bars_total: i64,
++    /// Start and end in seconds, name and 0xRRGGBB colour.
++    pub blocks: Vec<(f64, f64, String, u32)>,
++}
++
++pub type BeatSource = Arc<dyn Fn(usize, f64) -> Option<Beats> + Send + Sync>;
++
++static BEAT_SOURCE: RwLock<Option<BeatSource>> = RwLock::new(None);
++
++/// Where the screens' bar countdown reads from; set once by the app.
++pub fn set_beat_source(source: Option<BeatSource>) {
++    *BEAT_SOURCE.write().unwrap() = source;
++}
++
++pub(crate) fn beats_for_deck(deck: usize, seconds: f64) -> Option<Beats> {
++    let source = BEAT_SOURCE.read().unwrap().clone();
++    source.and_then(|s| s(deck, seconds))
++}
++
+ /// The deck number (from 1) of `group` ("[Channel2]"), if it is a deck.
+ fn deck_of(group: &str) -> Option<usize> {
+     group
+diff --git a/crates/mapping/src/mapping.rs b/crates/mapping/src/mapping.rs
+index 864ab72..98fc47f 100644
+--- a/crates/mapping/src/mapping.rs
++++ b/crates/mapping/src/mapping.rs
+@@ -149,7 +149,9 @@ pub const WHENS: &[&str] = &["press", "release", "long", "tap", "double"];
+ pub const TAKEOVERS: &[&str] = &["jump", "pickup", "scale"];
+ pub const CURVES: &[&str] = &["linear", "log", "exp"];
+ /// The views a light's `draw` can show on a `display` control (2.1).
+-pub const VIEWS: &[&str] = &["deck", "jog", "waveform", "fx", "macros", "browser"];
++pub const VIEWS: &[&str] = &[
++    "deck", "jog", "waveform", "fx", "macros", "browser", "mk3-jogs", "mk3-decks",
++];
+ 
+ /// A row's `curve` as a power: `log` 0.5, `exp` 2, a number as it is;
+ /// `None` when it isn't one.
+diff --git a/crates/screens/src/lib.rs b/crates/screens/src/lib.rs
+index d791f5a..ab5734e 100644
+--- a/crates/screens/src/lib.rs
++++ b/crates/screens/src/lib.rs
+@@ -10,8 +10,9 @@
+ 
+ pub mod canvas;
+ pub mod encode;
++mod mk3;
+ pub mod view;
+ 
+ pub use canvas::{Frame, Rect, Rgb};
+ pub use encode::{Format, Pixels};
+-pub use view::{render, State, Theme, View};
++pub use view::{render, Block, State, Theme, View};
+diff --git a/crates/screens/src/mk3.rs b/crates/screens/src/mk3.rs
+new file mode 100644
+index 0000000..f53407c
+--- /dev/null
++++ b/crates/screens/src/mk3.rs
+@@ -0,0 +1,418 @@
++//! Two 480 x 272 views for the Maschine MK3: `mk3-jogs` (cover with a jog
++//! ring, overview and phrase blocks per deck) and `mk3-decks` (the playing
++//! decks stacked, with scrolling waveforms).
++
++use crate::canvas::{Frame, Rgb};
++use crate::view::{Deck, Theme};
++
++const WHITE: Rgb = [0xFF; 3];
++const DIM: Rgb = [0x99; 3];
++const OFF: Rgb = [0x33; 3];
++const BLACK: Rgb = [0; 3];
++/// Deck A to D.
++const DECK: [Rgb; 4] = [
++    [0x3D, 0x7B, 0xFF],
++    [0xFF, 0x4A, 0x3D],
++    [0x34, 0xC7, 0x59],
++    [0xFF, 0xD2, 0x1F],
++];
++/// openDJ's deck waveform: lows, mids, highs.
++const BANDS: [Rgb; 3] = [[0x00, 0x55, 0xE0], [0xE0, 0x9A, 0x10], [0xF5, 0xEC, 0xD8]];
++const RING: Rgb = [0x8C, 0x5C, 0xFF];
++
++fn letter(n: u8) -> &'static str {
++    ["A", "B", "C", "D"][(n.clamp(1, 4) - 1) as usize]
++}
++
++fn colour(n: u8) -> Rgb {
++    DECK[(n.clamp(1, 4) - 1) as usize]
++}
++
++/// The decks shown: those playing, filled up to two with loaded decks and
++/// then decks 1 and 2, listed A, C, B, D from the top.
++fn chosen(decks: &[Deck]) -> Vec<&Deck> {
++    let mut shown: Vec<u8> = decks.iter().filter(|d| d.playing).map(|d| d.number).collect();
++    let spare = decks
++        .iter()
++        .filter(|d| d.loaded)
++        .map(|d| d.number)
++        .chain([1, 2]);
++    for n in spare {
++        if shown.len() >= 2 {
++            break;
++        }
++        if !shown.contains(&n) {
++            shown.push(n);
++        }
++    }
++    [1, 3, 2, 4]
++        .iter()
++        .filter(|n| shown.contains(n))
++        .filter_map(|n| decks.iter().find(|d| d.number == *n))
++        .collect()
++}
++
++fn clock(seconds: f64) -> String {
++    let s = seconds.max(0.0) as u64;
++    format!("{}:{:02}", s / 60, s % 60)
++}
++
++fn width(f: &mut Frame, s: &str, size: f32) -> f64 {
++    f.text(s, -2000.0, -2000.0, size, WHITE, 2000.0)
++}
++
++fn centred(f: &mut Frame, s: &str, cx: f64, y: f64, size: f32, c: Rgb, max: f64) {
++    let w = width(f, s, size).min(max);
++    f.text(s, cx - w / 2.0, y, size, c, max);
++}
++
++/// openDJ's own key wheel colour (theme.slint), for a key written as Open
++/// Key ("8d", "10m") or Camelot ("3B"); else white.
++fn key_colour(key: &str) -> Rgb {
++    const WHEEL: [u32; 12] = [
++        0x4fe3c6, 0x5fe68e, 0x93e85f, 0xcde65c, 0xf1d35e, 0xf4a960, 0xf2806c, 0xef6f9a, 0xdc72d4,
++        0xad80f4, 0x7f95f6, 0x5cc3f0,
++    ];
++    let number: usize = key.trim_end_matches(['d', 'm', 'A', 'B']).parse().unwrap_or(0);
++    let camelot = match key.chars().last() {
++        Some('d' | 'm') if (1..=12).contains(&number) => (number + 6) % 12 + 1,
++        Some('A' | 'B') if (1..=12).contains(&number) => number,
++        _ => return WHITE,
++    };
++    let c = WHEEL[camelot - 1];
++    [(c >> 16) as u8, (c >> 8) as u8, c as u8]
++}
++
++fn overview(f: &mut Frame, d: &Deck, x: i64, y: i64, w: i64, h: i64) {
++    if d.waveform.is_empty() {
++        f.fill(x, y + h / 2, w, 1, OFF);
++        return;
++    }
++    let played = (d.position.clamp(0.0, 1.0) * w as f64) as i64;
++    for col in 0..w {
++        let from = col as usize * d.waveform.len() / w as usize;
++        let to = (((col + 1) as usize * d.waveform.len()) / w as usize).max(from + 1);
++        let s = d.waveform[from..to.min(d.waveform.len())]
++            .iter()
++            .fold([0u8; 4], |a, b| std::array::from_fn(|k| a[k].max(b[k])));
++        column(f, x + col, y + h / 2, h / 2, s, if col < played { 0.4 } else { 1.0 });
++    }
++    for (at, c) in &d.cues {
++        let cx = x + (at.clamp(0.0, 1.0) * w as f64) as i64;
++        f.fill(cx, y, 1, h, *c);
++        f.fill(cx, y, 4, 4, *c);
++    }
++    f.fill(x + played, y - 1, 2, h + 2, WHITE);
++}
++
++fn column(f: &mut Frame, x: i64, mid: i64, half: i64, s: [u8; 4], alpha: f32) {
++    for (band, c) in BANDS.iter().enumerate() {
++        let len = (s[band] as f64 / 255.0 * half as f64).round() as i64;
++        for dy in -len..=len {
++            f.blend(x, mid + dy, *c, alpha);
++        }
++    }
++}
++
++/// The phrases as blocks under the overview, the current one lit and named.
++fn blocks(f: &mut Frame, d: &Deck, x: i64, y: i64, w: i64, h: i64, named: bool) {
++    for b in &d.blocks {
++        let x0 = x + (b.start * w as f64) as i64;
++        let x1 = x + (b.end * w as f64) as i64;
++        let now = d.position >= b.start && d.position < b.end;
++        let dimmed: Rgb = std::array::from_fn(|k| (b.colour[k] as f32 * 0.45) as u8);
++        f.fill(x0, y, x1 - x0 - 2, h, if now { b.colour } else { dimmed });
++    }
++    // The current phrase named, over the strip so short blocks still read.
++    if let Some(b) = d
++        .blocks
++        .iter()
++        .find(|b| d.position >= b.start && d.position < b.end)
++        .filter(|_| named)
++    {
++        let tw = width(f, &b.name, 13.0) + 8.0;
++        let x0 = (x as f64 + b.start * w as f64).min((x + w) as f64 - tw);
++        f.fill(x0 as i64, y, tw as i64, h, b.colour);
++        f.text(&b.name, x0 + 4.0, (y + h - 2) as f64, if h < 14 { 11.0 } else { 13.0 }, WHITE, tw);
++    }
++}
++
++pub(crate) fn jogs(f: &mut Frame, decks: &[Deck], t: &Theme) {
++    let shown = chosen(decks);
++    // More than two decks playing: a 2 x 2 grid, A and B above C and D.
++    if shown.len() > 2 {
++        for d in &shown {
++            let i = i64::from(d.number - 1);
++            cell(f, d, t, (i % 2) * 240, (i / 2) * 136);
++        }
++        f.fill(239, 0, 1, 272, OFF);
++        f.fill(0, 135, 480, 1, OFF);
++        return;
++    }
++    for (i, d) in shown.iter().enumerate() {
++        let x = i as i64 * 240;
++        let c = colour(d.number);
++        f.fill(x, 0, 238, 2, c);
++        f.fill(x + 4, 6, 18, 18, c);
++        centred(f, letter(d.number), (x + 13) as f64, 20.0, 14.0, BLACK, 18.0);
++        if !d.loaded {
++            centred(f, "No track", (x + 120) as f64, 136.0, 18.0, DIM, 220.0);
++            continue;
++        }
++        f.text(&d.title, (x + 28) as f64, 17.0, 15.0, WHITE, 206.0);
++        f.text(&d.artist, (x + 28) as f64, 33.0, 13.0, DIM, 206.0);
++        let (cx, cy, r) = ((x + 120) as f64, 128.0, 88.0);
++        match &d.cover {
++            Some(cover) => f.disc(cover, cx, cy, r - 9.0, 0.0),
++            None => f.ring(cx, cy, 0.0, r - 9.0, 0.0, t.panel, t.panel),
++        }
++        f.ring(cx, cy, r - 6.0, r, d.position, RING, OFF);
++        // The record's turning marker, as on openDJ's jog.
++        let turn = d.position * d.duration * 33.333 / 60.0;
++        f.tick(cx, cy, r - 13.0, r + 1.0, turn.fract(), [0x2A, 0x8C, 0xFF]);
++        f.tick(cx + 1.0, cy, r - 13.0, r + 1.0, turn.fract(), [0x2A, 0x8C, 0xFF]);
++        // A dark plate so the numbers read on any cover.
++        for yy in -40..=40i64 {
++            for xx in -48..=48i64 {
++                if (xx * xx) as f64 / 2304.0 + (yy * yy) as f64 / 1600.0 <= 1.0 {
++                    f.blend(cx as i64 + xx, cy as i64 + yy, BLACK, 0.72);
++                }
++            }
++        }
++        centred(f, &format!("{:+.1}%", d.rate_pct), cx, cy - 22.0, 12.0, DIM, 90.0);
++        centred(f, &format!("{:.1}", d.bpm), cx, cy + 2.0, 26.0, WHITE, 92.0);
++        centred(f, &clock(d.position * d.duration), cx, cy + 18.0, 13.0, DIM, 90.0);
++        let left = format!("-{}", clock(d.duration * (1.0 - d.position)));
++        centred(f, &left, cx, cy + 33.0, 14.0, WHITE, 90.0);
++        overview(f, d, x + 6, 222, 228, 26);
++        blocks(f, d, x + 6, 252, 228, 18, true);
++    }
++    f.fill(239, 2, 1, 270, OFF);
++}
++
++/// A quarter of the jogs screen, for three or four decks.
++fn cell(f: &mut Frame, d: &Deck, t: &Theme, x: i64, y: i64) {
++    let c = colour(d.number);
++    f.fill(x, y, 238, 2, c);
++    f.fill(x + 4, y + 5, 16, 16, c);
++    centred(f, letter(d.number), (x + 12) as f64, (y + 18) as f64, 13.0, BLACK, 16.0);
++    if !d.loaded {
++        centred(f, "No track", (x + 120) as f64, (y + 76) as f64, 15.0, DIM, 200.0);
++        return;
++    }
++    f.text(&d.title, (x + 26) as f64, (y + 18) as f64, 14.0, WHITE, 208.0);
++    let (cx, cy, r) = ((x + 60) as f64, (y + 73) as f64, 47.0);
++    match &d.cover {
++        Some(cover) => f.disc(cover, cx, cy, r - 7.0, 0.0),
++        None => f.ring(cx, cy, 0.0, r - 7.0, 0.0, t.panel, t.panel),
++    }
++    f.ring(cx, cy, r - 5.0, r, d.position, RING, OFF);
++    let turn = d.position * d.duration * 33.333 / 60.0;
++    f.tick(cx, cy, r - 10.0, r + 1.0, turn.fract(), [0x2A, 0x8C, 0xFF]);
++    let mid = (x + 174) as f64;
++    centred(f, &format!("{:.1}", d.bpm), mid, (y + 52) as f64, 26.0, WHITE, 110.0);
++    centred(f, &format!("{:+.1}%", d.rate_pct), mid, (y + 72) as f64, 13.0, DIM, 110.0);
++    let left = format!("-{}", clock(d.duration * (1.0 - d.position)));
++    centred(f, &left, mid, (y + 98) as f64, 20.0, WHITE, 110.0);
++    blocks(f, d, x + 6, y + 122, 228, 12, true);
++}
++
++/// One deck's line of numbers, `y` its top: letter, key, pitch, time left,
++/// bars to the next part and the bar of four.
++fn info(f: &mut Frame, d: &Deck, y: i64) {
++    let c = colour(d.number);
++    let base = (y + 22) as f64;
++    f.fill(4, y + 3, 24, 22, c);
++    centred(f, letter(d.number), 16.0, base - 2.0, 17.0, BLACK, 24.0);
++    if !d.loaded {
++        f.text("No track", 38.0, base, 18.0, DIM, 200.0);
++        return;
++    }
++    let kw = f.text(&d.key, 36.0, base, 22.0, key_colour(&d.key), 60.0);
++    if d.key_shift != 0 {
++        f.text(&format!("{:+}", d.key_shift), 38.0 + kw, base, 14.0, WHITE, 30.0);
++    }
++    let pitch = format!("{:+.1}%", d.rate_pct);
++    let pw = width(f, &pitch, 17.0);
++    f.text(&pitch, 180.0 - pw, base, 17.0, WHITE, 70.0);
++    let left = format!("-{}", clock(d.duration * (1.0 - d.position)));
++    centred(f, &left, 229.0, base + 1.0, 24.0, WHITE, 90.0);
++    // Fixed slots: digits end at the slash, the total starts after it.
++    let n = if d.bars_left > 0 { d.bars_left.to_string() } else { "–".into() };
++    let nw = width(f, &n, 24.0);
++    f.text(&n, 336.0 - nw, base + 1.0, 24.0, WHITE, 50.0);
++    if d.bars_total > 0 {
++        f.text(&format!("/{}", d.bars_total), 337.0, base, 17.0, DIM, 40.0);
++    }
++    f.text("bars", 374.0, base, 13.0, DIM, 34.0);
++    for i in 0..4 {
++        let lit = d.bars_left >= 0 && i <= d.bar_in_group;
++        f.fill(412 + i as i64 * 16, y + 8, 13, 13, if lit { c } else { OFF });
++    }
++}
++
++/// The waveform around now, the play position a quarter of the way across.
++fn wave(f: &mut Frame, d: &Deck, y: i64, h: i64) {
++    let w = f.width as i64;
++    let head = w / 4;
++    if d.waveform.is_empty() || d.rate <= 0.0 {
++        f.fill(0, y + h / 2, w, 1, OFF);
++        return;
++    }
++    let now = d.position * d.duration * d.rate;
++    let across = 8.0 * d.rate;
++    for col in 0..w {
++        let at = now + ((col - head) as f64 / w as f64) * across;
++        if at < 0.0 || at as usize >= d.waveform.len() {
++            continue;
++        }
++        let alpha = if col < head { 0.4 } else { 1.0 };
++        column(f, col, y + h / 2, h / 2 - 1, d.waveform[at as usize], alpha);
++    }
++    for (at, c) in &d.cues {
++        let col = head + ((at * d.duration * d.rate - now) / across * w as f64) as i64;
++        if (0..w).contains(&col) {
++            f.fill(col, y, 2, h, *c);
++            f.fill(col, y, 6, 6, *c);
++        }
++    }
++    f.fill(head - 1, y, 2, h, WHITE);
++}
++
++/// "Title · Artist" on a plate at the waveform's lower right.
++fn name(f: &mut Frame, d: &Deck, bottom: i64) {
++    if !d.loaded {
++        return;
++    }
++    let text = format!("{} · {}", d.title, d.artist);
++    let w = width(f, &text, 13.0).min(300.0);
++    f.fill(470 - w as i64, bottom - 18, w as i64 + 10, 18, BLACK);
++    f.text(&text, 475.0 - w, (bottom - 5) as f64, 13.0, WHITE, 300.0);
++}
++
++/// The thin progress line on a deck's outer edge.
++fn progress(f: &mut Frame, d: &Deck, y: i64) {
++    f.fill(0, y, 480, 2, OFF);
++    f.fill(0, y, (d.position.clamp(0.0, 1.0) * 480.0) as i64, 2, colour(d.number));
++}
++
++pub(crate) fn decks(f: &mut Frame, decks: &[Deck]) {
++    let shown = chosen(decks);
++    if shown.len() <= 2 {
++        // Top deck from the top, bottom deck mirrored, waveforms meeting.
++        for (i, d) in shown.iter().enumerate() {
++            half(f, d, i == 0);
++        }
++        return;
++    }
++    // Three or four: an info line and a waveform each, names in the waveform.
++    let h = 272 / shown.len() as i64;
++    for (i, d) in shown.iter().enumerate() {
++        let y = i as i64 * h;
++        progress(f, d, y);
++        blocks(f, d, 0, y + 3, 480, 6, false);
++        info(f, d, y + 9);
++        wave(f, d, y + 36, h - 37);
++        name(f, d, y + h - 1);
++    }
++}
++
++/// One of two decks: progress and phrase blocks on the outer edge, the
++/// numbers, "Artist - Title", and a tall waveform with the cover over the
++/// start of its played part.
++fn half(f: &mut Frame, d: &Deck, top: bool) {
++    // `y` counts from the screen's outer edge.
++    let at = |y: i64, h: i64| if top { y } else { 272 - y - h };
++    progress(f, d, at(0, 2));
++    blocks(f, d, 0, at(3, 12), 480, 12, true);
++    info(f, d, at(15, 28));
++    if !d.loaded {
++        return;
++    }
++    let side = if d.cover.is_some() { 92 } else { 0 };
++    let x = if side > 0 { 102.0 } else { 8.0 };
++    let text = format!("{} · {}", d.title, d.artist);
++    let ty = at(43, 20);
++    f.text(&text, x, (ty + 15) as f64, 17.0, WHITE, 472.0 - x);
++    let wy = at(63, 72);
++    wave(f, d, wy, 72);
++    if let Some(cover) = &d.cover {
++        let cy = at(43, side);
++        f.image(cover, 0, cy, side, side);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::view::{render, Block, Deck, State, Theme, View};
++    use crate::Frame;
++
++    fn deck(number: u8, title: &str, playing: bool) -> Deck {
++        let mut cover = Frame::new(64, 64, [0x20, 0x30, 0x70]);
++        cover.fill(8, 8, 30, 48, [0xE0, 0x90, 0x50]);
++        cover.fill(30, 30, 30, 20, [0x60, 0xC0, 0xB0]);
++        let waveform = (0..8000)
++            .map(|i| {
++                let t = (i % 9) as f64 / 9.0;
++                let kick = (1.0 - t).powi(3);
++                let swell = 0.7 + 0.3 * (i as f64 / 170.0).sin();
++                let v = |x: f64| (255.0 * (x * swell).min(1.0)) as u8;
++                [v(0.35 + 0.6 * kick), v(0.2 + 0.35 * ((i * 7 % 11) as f64 / 11.0)), v(0.08 + 0.25 * kick), v(1.0)]
++            })
++            .collect();
++        let parts = [
++            (0.0, 0.13, "INTRO", [0x24, 0x5A, 0x78]),
++            (0.13, 0.20, "VERSE", [0xC9, 0xA9, 0x4E]),
++            (0.20, 0.34, "DROP", [0xCA, 0x4B, 0x68]),
++            (0.34, 0.48, "BREAK", [0xE9, 0x9B, 0x68]),
++            (0.48, 0.70, "DROP", [0xCA, 0x4B, 0x68]),
++            (0.70, 0.86, "BUILD", [0x94, 0x72, 0xD5]),
++            (0.86, 1.0, "OUTRO", [0x24, 0x5A, 0x78]),
++        ];
++        Deck {
++            number,
++            loaded: true,
++            playing,
++            title: title.into(),
++            artist: "Bishop (DE)".into(),
++            bpm: 140.0,
++            key: ["10m", "9d", "8d", "8m"][usize::from(number - 1)].into(),
++            key_shift: if number == 1 { 2 } else { 0 },
++            rate_pct: 0.8,
++            position: 0.22 + f64::from(number) * 0.04,
++            duration: 399.0,
++            waveform,
++            rate: 20.0,
++            cover: Some(cover),
++            cues: vec![(0.0, [0x00, 0x60, 0xE0]), (0.2, [0x00, 0xC0, 0x30]), (0.62, [0xC0, 0x30, 0x80])],
++            bar_in_group: 2,
++            bars_left: 9,
++            bars_total: 32,
++            blocks: parts
++                .iter()
++                .map(|&(start, end, name, colour)| Block { start, end, name: name.into(), colour })
++                .collect(),
++        }
++    }
++
++    #[test]
++    fn the_mk3_views_draw() {
++        for (label, playing) in [("two", 2), ("four", 4)] {
++            let titles = ["Awakening (Original Mix)", "Abysseus (Original Mix)", "Cumbia Bichera", "Almost Ready"];
++            let state = State {
++                decks: (1..=4u8).map(|n| deck(n, titles[usize::from(n - 1)], n <= playing)).collect(),
++                ..Default::default()
++            };
++            for (name, view) in [("jogs", View::Mk3Jogs), ("decks", View::Mk3Decks)] {
++                let f = render(view, &state, 480, 272, &Theme::default());
++                if let Ok(dir) = std::env::var("OPENDJ_SCREENS_PNG") {
++                    let file = std::fs::File::create(format!("{dir}/{name}-{label}.png")).unwrap();
++                    let mut e = png::Encoder::new(file, 480, 272);
++                    e.set_color(png::ColorType::Rgb);
++                    e.write_header().unwrap().write_image_data(&f.pixels.concat()).unwrap();
++                }
++                assert!(f.pixels.iter().filter(|p| **p != [0; 3]).count() > 5000);
++            }
++        }
++    }
++}
+diff --git a/crates/screens/src/view.rs b/crates/screens/src/view.rs
+index 19c9b99..fcfe352 100644
+--- a/crates/screens/src/view.rs
++++ b/crates/screens/src/view.rs
+@@ -21,11 +21,17 @@ pub enum View {
+     Macros,
+     /// The library list under the browse cursor.
+     Browser,
++    /// Maschine MK3: a jog over the cover for each of two decks.
++    Mk3Jogs,
++    /// Maschine MK3: the playing decks stacked with their waveforms.
++    Mk3Decks,
+ }
+ 
+ impl View {
+     pub const NAMES: &'static [&'static str] =
+-        &["deck", "jog", "waveform", "fx", "macros", "browser"];
++        &[
++        "deck", "jog", "waveform", "fx", "macros", "browser", "mk3-jogs", "mk3-decks",
++    ];
+ 
+     pub fn parse(name: &str) -> Option<Self> {
+         Some(match name {
+@@ -35,6 +41,8 @@ impl View {
+             "fx" => View::Fx,
+             "macros" => View::Macros,
+             "browser" => View::Browser,
++            "mk3-jogs" => View::Mk3Jogs,
++            "mk3-decks" => View::Mk3Decks,
+             _ => return None,
+         })
+     }
+@@ -87,6 +95,26 @@ pub struct Deck {
+     pub cover: Option<Frame>,
+     /// Hot cues: where (0 to 1) and their colour.
+     pub cues: Vec<(f64, Rgb)>,
++    /// Tempo change in percent.
++    pub rate_pct: f64,
++    /// Semitones the key is shifted by.
++    pub key_shift: i32,
++    /// The bar in its group of four, 0 to 3.
++    pub bar_in_group: i64,
++    /// Bars to the next phrase (0 when none follows) and the phrase's length.
++    pub bars_left: i64,
++    pub bars_total: i64,
++    /// The track's phrases.
++    pub blocks: Vec<Block>,
++}
++
++/// A phrase: its start and end (0 to 1 of the track), name and colour.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Block {
++    pub start: f64,
++    pub end: f64,
++    pub name: String,
++    pub colour: Rgb,
+ }
+ 
+ /// A knob on the effects or macros view.
+@@ -103,6 +131,8 @@ pub struct Knob {
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct State {
+     pub deck: Deck,
++    /// Every deck, for the views that show more than one.
++    pub decks: Vec<Deck>,
+     /// The effect unit's or the instrument's name.
+     pub heading: String,
+     pub knobs: Vec<Knob>,
+@@ -128,6 +158,14 @@ pub fn render(view: View, state: &State, width: usize, height: usize, theme: &Th
+             state.page_color.unwrap_or(theme.accent),
+         ),
+         View::Browser => browser(&mut f, state, theme),
++        View::Mk3Jogs => {
++            f.fill(0, 0, width as i64, height as i64, [0; 3]);
++            crate::mk3::jogs(&mut f, &state.decks, theme);
++        }
++        View::Mk3Decks => {
++            f.fill(0, 0, width as i64, height as i64, [0; 3]);
++            crate::mk3::decks(&mut f, &state.decks);
++        }
+     }
+     f
+ }
+@@ -441,7 +479,9 @@ mod tests {
+                 rate: 10.0,
+                 cover: Some(cover),
+                 cues: vec![(0.1, [0xE0, 0x40, 0x40]), (0.5, [0x40, 0xC0, 0x60])],
++                ..Default::default()
+             },
++            decks: Vec::new(),
+             heading: "Echo · Reverb".into(),
+             knobs: [
+                 "Time", "Feedback", "Mix", "Low Cut", "Size", "Damp", "Width", "Mix",
+diff --git a/website/schema/controller-mapping/2/mapping.json b/website/schema/controller-mapping/2/mapping.json
+index 67798b1..a2b231a 100644
+--- a/website/schema/controller-mapping/2/mapping.json
++++ b/website/schema/controller-mapping/2/mapping.json
+@@ -269,7 +269,7 @@
+         "resting": { "type": "string", "description": "Words shown once touched text has gone." },
+         "show": { "const": "value", "description": "The light shows the bound control's value: brightness (value squared on RGB lights) or, on single lights, on above half way." },
+         "color": { "type": "string", "description": "With show: value: #RRGGBB, page (the macro page's colour, RGB lights) or a colour of the light's palette." },
+-        "draw": { "enum": ["deck", "jog", "waveform", "fx", "macros", "browser"], "description": "2.1. On a display control: what the app draws there." },
++        "draw": { "enum": ["deck", "jog", "waveform", "fx", "macros", "browser", "mk3-jogs", "mk3-decks"], "description": "2.1. On a display control: what the app draws there." },
+         "deck": { "type": "integer", "minimum": 1, "maximum": 4, "description": "2.1. With draw: which deck, effect unit or instrument (1)." },
+         "fps": { "type": "number", "minimum": 1, "maximum": 60, "description": "2.1. With draw: most pictures a second (30)." }
+       },

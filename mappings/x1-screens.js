@@ -232,6 +232,10 @@ TraktorX1MK3.pairScreen = function() {
         NIScreens.text(buf, 0, mid - 12, "12x24", "ABCD"[side + (this.cd ? 2 : 0)]);
         NIScreens.wave(buf, deck, 14, 114, mid, 11, 7);
         NIScreens.beats(buf, deck, 14, 114, side ? 32 : 27, 5, taken);
+        // A hairline along the outer edge: how far the track has got.
+        var at = engine.getValue(deck, "track_loaded")
+            ? Math.max(0, Math.min(1, engine.getValue(deck, "playposition"))) : 0;
+        NIScreens.box(buf, 0, side ? 63 : 0, Math.round(128 * at), 1);
     }
     var bpm = NIScreens.masterBpm();
     NIScreens.centre(buf, 64, 24, "8x16", bpm > 0 ? bpm.toFixed(1) : "-");

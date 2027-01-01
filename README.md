@@ -192,3 +192,12 @@ The icons in the splash screen and in the animation at the top are from
 [Lucide](https://lucide.dev) (ISC, notice in `mappings/splash-art.js`).
 `tools/make_sunrise.py` draws the splash sunrise and `tools/make_hero.py` the
 animation.
+
+## Maschine MK3 screens (new look)
+
+openDJ's own screen views are fixed, so this needs openDJ built from source with
+`opendj/mk3-screens.patch`: a jog over the cover with an overview and phrase
+blocks per deck on the left (2 x 2 with three or four), the playing decks' waveforms on the right. Quit
+openDJ first, then:
+
+    sh opendj/build-mk3.sh
