@@ -383,9 +383,16 @@ TraktorX1MK3.loopPush = function(side, down) {
 
 // --- Hot cues and transport --------------------------------------------------
 
-// The bank openDJ shows for the deck (A: 1-8, B: 9-16) is the one on the pads.
+// The hot cue on pad n. The bank openDJ shows for the deck (A: 1-8, B: 9-16)
+// is the one on the pads. With six pads, bank A is your own cues 1-6, and bank B
+// is Smart Cues' Start, Intro end, Drop, Break, Drop 2 and Outro: All in and
+// Build are left out, being empty on most club tracks.
 TraktorX1MK3.pad = function(deck, n) {
-    return n + 1 + 8 * Math.round(engine.getValue(deck, "hotcue_page"));
+    var page = Math.round(engine.getValue(deck, "hotcue_page"));
+    if (!this.CUE_REV) {
+        return n + 1 + 8 * page;
+    }
+    return page ? [9, 10, 13, 14, 15, 16][n] : n + 1;
 };
 
 TraktorX1MK3.hotcue = function(side, n, down) {
@@ -400,16 +407,28 @@ TraktorX1MK3.pads = function(at) {
     return this.CUE_REV ? six : six.concat([at.rev, at.cue]);
 };
 
+// SHIFT + CUE switches the deck's pads between bank A and B.
 TraktorX1MK3.cue = function(side, down) {
-    engine.setValue(this.deck(side), this.shift ? "start" : "cue_default", down ? 1 : 0);
+    var deck = this.deck(side);
+    if (this.shift) {
+        if (down) {
+            engine.setValue(deck, "hotcue_page", engine.getValue(deck, "hotcue_page") ? 0 : 1);
+            this.view[side] = {kind: "bank", until: this.ticks + NIScreens.HOLD};
+            this.lightAll();
+        }
+        return;
+    }
+    engine.setValue(deck, "cue_default", down ? 1 : 0);
 };
 
-// REV plays backwards while held, in flux; SHIFT + REV turns flux on or off.
+// REV plays backwards while held, in flux; SHIFT + REV turns flux (openDJ calls
+// it Slip) on or off.
 TraktorX1MK3.rev = function(side, down) {
     var deck = this.deck(side);
     if (this.shift) {
         if (down) {
             script.toggleControl(deck, "slip_enabled");
+            this.lightAll();
         }
         return;
     }
@@ -592,14 +611,16 @@ TraktorX1MK3.lightAll = function() {
             self.setLed(at.fx[n], pulse === null ? fxOn(lit)
                 : self.FX_DIM + (lit ? (pulse ? 3 : 1) : (pulse ? 1 : 0)));
         }
-        var page = Math.round(engine.getValue(deck, "hotcue_page"));
         self.pads(at).forEach(function(led, n) {
-            var set = engine.getValue(deck, "hotcue_" + self.pad(deck, n) + "_status") > 0;
-            // Bank B holds the Smart Cues, so each pad has its part's colour.
-            self.setLed(led, set ? (page ? NILights.PART_COLOURS[n] : color) + 2 : 0);
+            var cue = self.pad(deck, n);
+            var set = engine.getValue(deck, "hotcue_" + cue + "_status") > 0;
+            // Bank B holds the Smart Cues, so each has its part's colour.
+            self.setLed(led, set ? (cue > 8 ? NILights.PART_COLOURS[cue - 9] : color) + 2 : 0);
         });
         if (self.CUE_REV) {
-            self.setLed(at.cue, self.BLUE + (engine.getValue(deck, "cue_indicator") ? 2 : 0));
+            // With SHIFT held, CUE shows the bank and REV flux.
+            self.setLed(at.cue, self.BLUE
+                + (engine.getValue(deck, self.shift ? "hotcue_page" : "cue_indicator") ? 2 : 0));
             self.setLed(at.rev, on(engine.getValue(deck, self.shift ? "slip_enabled" : "reverseroll")));
         }
         // The arrows nudge.

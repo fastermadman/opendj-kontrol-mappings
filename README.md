@@ -24,8 +24,8 @@ These are young scripts. Read [Testing](#testing) before you use them at a gig. 
 ## Install
 
 You need openDJ in the Applications folder (made with version 0.9.8) and `git`.
-Turn on openDJ's **Smart Cues**: the drop countdown and the beat lights rely on
-them.
+Turn on openDJ's **Smart Cues** (Settings > Decks), and keep its defaults of
+bank B and 8 cues: the drop countdown and the beat lights rely on them.
 
 Pick one of the two X1 MK3 layouts.
 
@@ -80,22 +80,25 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 
 The pads differ between the two layouts. openDJ's bank A holds hot cues 1-8 and
 bank B holds 9-16; the pads follow the bank openDJ shows. SHIFT + a pad clears
-it.
+it. With six pads, SHIFT + CUE switches the deck between bank A, your
+own cues, and bank B, the Smart Cues, and SHIFT + REV turns flux (openDJ's Slip) on
+or off. The deck screen names the bank as you switch, and shows FLUX while it is on.
 
 | | Eight cue pads | Six cue pads + CUE and REV |
 |---|---|---|
-| Four hot cue buttons | Cues 1-4 | Cues 1-4 |
-| The two buttons below them | Cues 5-6 | Cues 5-6 |
+| Four hot cue buttons | Cues 1-4 | Bank A: cues 1-4. Bank B: Start, Intro end, Drop, Break |
+| The two buttons below them | Cues 5-6 | Bank A: cues 5-6. Bank B: Drop 2, Outro |
 | REV | Cue 7 | Plays backwards while held, in flux. SHIFT: flux on/off |
-| CUE | Cue 8 | Cue, as in openDJ. SHIFT: to start |
+| CUE | Cue 8 | Cue, as in openDJ. SHIFT: bank A or B |
 
-With six pads, cues 7-8 and 15-16 are not on the controller. With Smart Cues
-those last two are the second drop and the outro.
+Smart Cues only fills bank B, so bank A stays yours, for example 5 and 6 as mix
+in and mix out. To set a cue, press the pad while it is empty.
 
 ### Screens
 
-- **Deck screens:** progress along the top, deck letter, title, key (Open Key),
-  time left, a counter and the four beats of the bar. The counter gives the bars
+- **Deck screens:** progress along the top, deck letter, title, artist, key
+  (Open Key, with a key shift raised beside it), time left, the tempo change in
+  percent under the deck letter, a counter and the four beats of the bar. The counter gives the bars
   to the next drop, break or outro when one is within 16 bars, else the bars to
   the next 16. In a loop it shows the loop's size.
 - **Middle screen:** both decks' waveforms, one bar across, with the master
@@ -108,11 +111,13 @@ is faster. It picks up: after the knob has done its other job, or the tempo was
 moved on screen, turn past the current value to take over. The screen shows the
 tempo and which way to turn. Not on the mixer page.
 
-Screen titles need an openDJ build that shares them with scripts; 0.9.8 does not.
+Title and artist need a
+[nightly build](https://github.com/openwave-studio/opendj/releases/tag/nightly)
+of openDJ; 0.9.8 does not share them with scripts.
 
 ### Lights
 
-- Pads take the deck colour, or openDJ's part colours on bank B.
+- Pads take the deck colour, or part colours on bank B (white where the part differs from track to track).
 - PLAY pulses on the beat. SYNC blinks when this deck is out of tempo or beat.
 - **Under-lights**, most urgent first: white blink in the last 30 seconds; green
   in a loop; a blink that speeds up from 8 bars before a drop, break or outro,
@@ -130,9 +135,10 @@ Knobs, faders, CUE, EQ/STEMS and the deck switch work as in openDJ. Changed:
 | FX ON | That channel's filter effect: tap to switch, or hold to have it only while held |
 | FILTER | Beat FX: tap to switch, or hold to have it only while held. Held while the Beat FX is on, it switches every effect off |
 
-- **Side screens:** progress, the deck's waveform (one bar), then key, the
-  countdown when one is coming, and time left. Turn a knob and its amount
-  appears while the waveform moves up to make room. Cutting a band shrinks it in
+- **Side screens:** progress, the deck's waveform (one bar), then key (with a
+  key shift raised beside it), the countdown when one is coming, and time left.
+  Turn a knob and its first letter and amount (H 45%) take the countdown's
+  place. Cutting a band shrinks it in
   the waveform. In STEMS mode, or with no track, you see faders instead.
 - **Middle screen:** the Mixer FX in use and the Beat FX.
 - **Lights:** the under-lights follow the kick and hats in the key colour. They

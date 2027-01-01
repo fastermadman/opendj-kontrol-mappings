@@ -44,10 +44,8 @@ TraktorX1MK3.fxScreen = function(side) {
     }
     var tempo = this.tempo[side];
     if (tempo && this.ticks < tempo.until) {
-        var percent = engine.getValue(tempo.deck, "rate") * engine.getValue(tempo.deck, "rateRange") * 100
-            * (engine.getValue(tempo.deck, "rate_dir") < 0 ? -1 : 1);
         var at = this.tempoKnob(tempo.deck, engine.getParameter(tempo.deck, "rate"));
-        return NIScreens.big("TEMPO", (percent > 0 ? "+" : "") + percent.toFixed(1) + "%",
+        return NIScreens.big("TEMPO", this.percent(tempo.deck),
             NIScreens.pick(this.knobs[side][0], at), frame);
     }
     var touched = this.touched[side];
@@ -60,6 +58,20 @@ TraktorX1MK3.fxScreen = function(side) {
         NIScreens.fader(buf, r * 16, rows[r][0], rows[r][1], rows[r][2], pick(r), frame, rows[r][3]);
     }
     return buf;
+};
+
+// The tempo change in percent, as openDJ's pitch fader gives it.
+TraktorX1MK3.percent = function(deck) {
+    var percent = engine.getValue(deck, "rate") * engine.getValue(deck, "rateRange") * 100
+        * (engine.getValue(deck, "rate_dir") < 0 ? -1 : 1);
+    return (percent > 0.05 ? "+" : "") + (Math.abs(percent) < 0.05 ? 0 : percent).toFixed(1) + "%";
+};
+
+// A name for the small font, which has only plain letters.
+TraktorX1MK3.plain = function(text) {
+    var other = {"æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "ß": "ss"};
+    return text.replace(/[æÆøØß]/g, function(c) { return other[c]; })
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 };
 
 // The deck's key in Open Key. openDJ 0.9.8 shares no key text, so it is worked
@@ -122,6 +134,10 @@ TraktorX1MK3.deckScreen = function(side) {
             return NIScreens.titled("KEY " + (shift > 0 ? "+" : "") + shift,
                 this.key(deck) || "-");
         }
+        if (view.kind === "bank") {
+            var smart = engine.getValue(deck, "hotcue_page") > 0;
+            return NIScreens.titled(smart ? "SMART CUES" : "MY CUES", smart ? "B" : "A");
+        }
         var big = NIScreens.titled("LOOP", blink ? "" : loop.text);
         if (looping) {
             this.loopIcon(big, 28, 1, 0);
@@ -132,48 +148,72 @@ TraktorX1MK3.deckScreen = function(side) {
         return big;
     }
     var buf = NIScreens.buffer();
-    NIScreens.box(buf, 0, 0, 24, 22);
-    NIScreens.text(buf, 6, -1, "12x24", letter, 0);
+    NIScreens.box(buf, 0, 0, 20, 18);
+    NIScreens.text(buf, 4, -3, "12x24", letter, 0);
     if (!engine.getValue(deck, "track_loaded")) {
         NIScreens.centre(buf, 76, 24, "8x16", "EMPTY");
         return buf;
     }
-    NIScreens.progress(buf, 24, engine.getValue(deck, "playposition"));
-    NIScreens.text(buf, 30, 7, "8x16", engine.getText(deck, "title").slice(0, 12));
-    // The key under the deck letter, a size down when it is three characters.
+    NIScreens.progress(buf, 20, engine.getValue(deck, "playposition"));
+    // openDJ shares title and artist only from the builds after 0.9.8.
+    NIScreens.text(buf, 26, 5, "8x16", engine.getText(deck, "title").slice(0, 12));
+    NIScreens.text(buf, 40, 19, "5x8", this.plain(engine.getText(deck, "artist")).slice(0, 17));
+    // The tempo change under the deck letter; from 10% up without the decimal,
+    // to stay clear of the artist.
+    var percent = this.percent(deck);
+    if (percent.length > 5) {
+        percent = (parseFloat(percent) > 0 ? "+" : "") + Math.round(parseFloat(percent)) + "%";
+    }
+    // Tall digits, with a small percent sign to leave the artist room.
+    var digits = percent.slice(0, -1);
+    NIScreens.text(buf, 0, 16, "8x16", digits);
+    NIScreens.text(buf, NIScreens.width("8x16", digits), 21, "5x8", "%");
+    // The key under that, a size down when it is three characters.
     var key = this.key(deck).slice(0, 3);
     if (key.length > 2) {
-        NIScreens.text(buf, 0, 27, "8x16", key);
+        NIScreens.text(buf, 0, 32, "8x16", key);
     } else {
-        NIScreens.text(buf, 0, 23, "12x24", key);
+        NIScreens.text(buf, 0, 29, "12x24", key);
+    }
+    // A shifted key has the semitones raised beside it, as a power is written.
+    var shifted = Math.round(engine.getValue(deck, "pitch"));
+    if (shifted) {
+        NIScreens.text(buf, 25, 32, "5x8", (shifted > 0 ? "+" : "") + shifted);
     }
     var left = Math.max(0, Math.round(this.remaining(deck)));
-    NIScreens.text(buf, 0, 50, "8x16", "-" + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2));
+    var flux = engine.getValue(deck, "slip_enabled") > 0;
+    // A long time gives up its minus to make room for the flux tag.
+    NIScreens.text(buf, 0, 50, "8x16", (flux && left >= 600 ? "" : "-")
+        + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2));
+    if (flux) {
+        NIScreens.box(buf, 43, 53, 23, 9);
+        NIScreens.text(buf, 45, 54, "5x8", "FLUX", 0);
+    }
     var count = this.counter(deck);
     var number = String(count.number).slice(0, 3);
     // Drawn twice, a pixel apart, for weight.
     for (var dx = 0; dx < 2; dx++) {
-        NIScreens.text(buf, 66 - NIScreens.width("16x32", number) + dx, 17, "16x32", number);
+        NIScreens.text(buf, 66 - NIScreens.width("16x32", number) + dx, 23, "16x32", number);
     }
     // A loop takes the part's name's place.
     if (looping) {
-        NIScreens.box(buf, 68, 23, 60, 23);
-        this.loopIcon(buf, 73, 28, 0);
+        NIScreens.box(buf, 68, 28, 60, 21);
+        this.loopIcon(buf, 73, 32, 0);
         if (!blink) {
-            NIScreens.text(buf, 93, 23, "12x24", loop.text, 0);
+            NIScreens.text(buf, 93, 27, "12x24", loop.text, 0);
             if (loop.fraction) {
-                NIScreens.box(buf, 94, 26, loop.text.length * 12 - 2, 1, 0);
+                NIScreens.box(buf, 94, 30, loop.text.length * 12 - 2, 1, 0);
             }
         }
     } else {
-        NIScreens.text(buf, 68, 23, "12x24", count.name.slice(0, 5));
+        NIScreens.text(buf, 68, 28, "12x24", count.name.slice(0, 5));
     }
     var beat = NILights.beat(deck);
     var inBar = Math.floor(((beat % 4) + 4) % 4);
     for (var i = 0; i < 4; i++) {
-        NIScreens.frame(buf, 68 + i * 15, 49, 13, 12);
+        NIScreens.frame(buf, 68 + i * 15, 52, 13, 11);
         if (i === inBar) {
-            NIScreens.box(buf, 68 + i * 15, 49, 13, 12);
+            NIScreens.box(buf, 68 + i * 15, 52, 13, 11);
         }
     }
     return buf;
