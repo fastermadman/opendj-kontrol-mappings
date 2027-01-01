@@ -10,7 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)/mappings"
 cue_rev=
 [ -f "$here/cue-rev" ] && cue_rev=1
 [ "${1:-}" = "--cue-rev" ] && cue_rev=1
-app="$(ls -d /Applications/openDJ*.app 2>/dev/null | head -1)"
+app="${OPENDJ_APP:-$(ls -d /Applications/openDJ*.app 2>/dev/null | head -1)}"
 if [ -z "$app" ]; then
   echo "openDJ was not found in the Applications folder." >&2
   exit 1
@@ -29,4 +29,5 @@ for unit in X1-MK3 Z1-MK2; do
   cat "$here/splash-art.js" "$here/splash.js" >> "$out/Traktor-Kontrol-$unit.js"
 done
 cp "$here/Traktor-Kontrol-X1-MK2.js" "$here/Traktor Kontrol X1 MK2.opendj-mapping" "$out/"
+cp "$here/Maschine MK3.opendj-mapping" "$here/Maschine MK3.opendj-device" "$out/"
 open -n --env "OPENDJ_CONTROLLERS=$out" "$app"

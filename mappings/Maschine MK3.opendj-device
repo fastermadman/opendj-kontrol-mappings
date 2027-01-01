@@ -1,0 +1,10 @@
+{
+  "format": "opendj-device",
+  "version": 2,
+  "name": "Maschine MK3",
+  "category": "decks",
+  "controls": {
+    "screen.left": {"kind": "display", "label": "LEFT", "width": 480, "height": 272, "pixels": "rgb565be", "frame": {"via": "usb", "interface": 5, "endpoint": "04", "header": "84 00 00 60 00 00 00 00 00 00 00 00 01 e0 01 10 00 00 ff 00", "footer": "03 00 00 00 40 00 00 00"}},
+    "screen.right": {"kind": "display", "label": "RIGHT", "width": 480, "height": 272, "pixels": "rgb565be", "frame": {"via": "usb", "interface": 5, "endpoint": "04", "header": "84 00 01 60 00 00 00 00 00 00 00 00 01 e0 01 10 00 00 ff 00", "footer": "03 00 00 00 40 00 01 00"}}
+  }
+}
