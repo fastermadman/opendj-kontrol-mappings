@@ -97,7 +97,7 @@ one, press it where you want it while it is empty.
 
 - **Deck screens:** progress along the top, deck letter, title, artist, key
   (Open Key, with a key shift raised beside it), time left, the tempo change in
-  percent, a counter and the four beats of the bar. The counter gives the bars
+  percent under the deck letter, a counter and the four beats of the bar. The counter gives the bars
   to the next drop, break or outro when one is within 16 bars, else the bars to
   the next 16. In a loop it shows the loop's size.
 - **Middle screen:** both decks' waveforms, one bar across, with the master
@@ -134,9 +134,10 @@ Knobs, faders, CUE, EQ/STEMS and the deck switch work as in openDJ. Changed:
 | FX ON | That channel's filter effect: tap to switch, or hold to have it only while held |
 | FILTER | Beat FX: tap to switch, or hold to have it only while held. Held while the Beat FX is on, it switches every effect off |
 
-- **Side screens:** progress, the deck's waveform (one bar), then key, the
-  countdown when one is coming, and time left. Turn a knob and its amount
-  appears while the waveform moves up to make room. Cutting a band shrinks it in
+- **Side screens:** progress, the deck's waveform (one bar), then key (with a
+  key shift raised beside it), the countdown when one is coming, and time left.
+  Turn a knob and its first letter and amount (H 45%) take the countdown's
+  place. Cutting a band shrinks it in
   the waveform. In STEMS mode, or with no track, you see faders instead.
 - **Middle screen:** the Mixer FX in use and the Beat FX.
 - **Lights:** the under-lights follow the kick and hats in the key colour. They

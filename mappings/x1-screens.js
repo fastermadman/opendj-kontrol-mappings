@@ -144,34 +144,37 @@ TraktorX1MK3.deckScreen = function(side) {
         return big;
     }
     var buf = NIScreens.buffer();
-    NIScreens.box(buf, 0, 0, 24, 22);
-    NIScreens.text(buf, 6, -1, "12x24", letter, 0);
+    NIScreens.box(buf, 0, 0, 20, 18);
+    NIScreens.text(buf, 4, -3, "12x24", letter, 0);
     if (!engine.getValue(deck, "track_loaded")) {
         NIScreens.centre(buf, 76, 24, "8x16", "EMPTY");
         return buf;
     }
-    NIScreens.progress(buf, 24, engine.getValue(deck, "playposition"));
+    NIScreens.progress(buf, 20, engine.getValue(deck, "playposition"));
     // openDJ shares title and artist only from the builds after 0.9.8.
-    NIScreens.text(buf, 30, 5, "8x16", engine.getText(deck, "title").slice(0, 12));
-    NIScreens.text(buf, 30, 19, "5x8", this.plain(engine.getText(deck, "artist")).slice(0, 19));
-    // The key under the deck letter, a size down when it is three characters.
+    NIScreens.text(buf, 26, 5, "8x16", engine.getText(deck, "title").slice(0, 12));
+    NIScreens.text(buf, 34, 19, "5x8", this.plain(engine.getText(deck, "artist")).slice(0, 18));
+    // The tempo change under the deck letter; from 10% up without the decimal,
+    // to stay clear of the artist.
+    var percent = this.percent(deck);
+    if (percent.length > 5) {
+        percent = (parseFloat(percent) > 0 ? "+" : "") + Math.round(parseFloat(percent)) + "%";
+    }
+    NIScreens.text(buf, 0, 17, "6x12", percent);
+    // The key under that, a size down when it is three characters.
     var key = this.key(deck).slice(0, 3);
     if (key.length > 2) {
-        NIScreens.text(buf, 0, 30, "8x16", key);
+        NIScreens.text(buf, 0, 32, "8x16", key);
     } else {
-        NIScreens.text(buf, 0, 27, "12x24", key);
+        NIScreens.text(buf, 0, 29, "12x24", key);
     }
     // A shifted key has the semitones raised beside it, as a power is written.
     var shifted = Math.round(engine.getValue(deck, "pitch"));
     if (shifted) {
-        NIScreens.text(buf, 25, 30, "5x8", (shifted > 0 ? "+" : "") + shifted);
+        NIScreens.text(buf, 25, 32, "5x8", (shifted > 0 ? "+" : "") + shifted);
     }
     var left = Math.max(0, Math.round(this.remaining(deck)));
-    NIScreens.text(buf, 0, 50, "8x16", (left < 600 ? "-" : "") + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2));
-    // From 10% up the decimal is left out, to fit beside the beats.
-    var percent = this.percent(deck);
-    NIScreens.text(buf, 42, 54, "5x8",
-        percent.length > 5 ? (parseFloat(percent) > 0 ? "+" : "") + Math.round(parseFloat(percent)) + "%" : percent);
+    NIScreens.text(buf, 0, 50, "8x16", "-" + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2));
     var count = this.counter(deck);
     var number = String(count.number).slice(0, 3);
     // Drawn twice, a pixel apart, for weight.
