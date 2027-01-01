@@ -95,8 +95,9 @@ one, press it where you want it while it is empty.
 
 ### Screens
 
-- **Deck screens:** progress along the top, deck letter, title, key (Open Key),
-  time left, a counter and the four beats of the bar. The counter gives the bars
+- **Deck screens:** progress along the top, deck letter, title, artist, key
+  (Open Key, with a key shift raised beside it), time left, the tempo change in
+  percent, a counter and the four beats of the bar. The counter gives the bars
   to the next drop, break or outro when one is within 16 bars, else the bars to
   the next 16. In a loop it shows the loop's size.
 - **Middle screen:** both decks' waveforms, one bar across, with the master
@@ -109,7 +110,9 @@ is faster. It picks up: after the knob has done its other job, or the tempo was
 moved on screen, turn past the current value to take over. The screen shows the
 tempo and which way to turn. Not on the mixer page.
 
-Screen titles need an openDJ build that shares them with scripts; 0.9.8 does not.
+Title and artist need a
+[nightly build](https://github.com/openwave-studio/opendj/releases/tag/nightly)
+of openDJ; 0.9.8 does not share them with scripts.
 
 ### Lights
 
