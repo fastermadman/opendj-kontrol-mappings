@@ -134,6 +134,10 @@ TraktorX1MK3.deckScreen = function(side) {
             return NIScreens.titled("KEY " + (shift > 0 ? "+" : "") + shift,
                 this.key(deck) || "-");
         }
+        if (view.kind === "bank") {
+            var smart = engine.getValue(deck, "hotcue_page") > 0;
+            return NIScreens.titled(smart ? "SMART CUES" : "MY CUES", smart ? "B" : "A");
+        }
         var big = NIScreens.titled("LOOP", blink ? "" : loop.text);
         if (looping) {
             this.loopIcon(big, 28, 1, 0);
@@ -177,7 +181,14 @@ TraktorX1MK3.deckScreen = function(side) {
         NIScreens.text(buf, 25, 32, "5x8", (shifted > 0 ? "+" : "") + shifted);
     }
     var left = Math.max(0, Math.round(this.remaining(deck)));
-    NIScreens.text(buf, 0, 50, "8x16", "-" + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2));
+    var flux = engine.getValue(deck, "slip_enabled") > 0;
+    // A long time gives up its minus to make room for the flux tag.
+    NIScreens.text(buf, 0, 50, "8x16", (flux && left >= 600 ? "" : "-")
+        + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2));
+    if (flux) {
+        NIScreens.box(buf, 43, 53, 23, 9);
+        NIScreens.text(buf, 45, 54, "5x8", "FLUX", 0);
+    }
     var count = this.counter(deck);
     var number = String(count.number).slice(0, 3);
     // Drawn twice, a pixel apart, for weight.
