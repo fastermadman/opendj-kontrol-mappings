@@ -134,7 +134,7 @@ TraktorZ1MK2.waveScreen = function(side, amount, frame) {
     var deck = this.deck(side);
     var buf = NIScreens.buffer();
     NIScreens.progress(buf, 0, engine.getValue(deck, "playposition"));
-    NIScreens.wave(buf, deck, 0, 128, 25, 18, 11);
+    NIScreens.half(buf, deck, 0, 128, 43, 31, 22, 1);
     NIScreens.beats(buf, deck, 0, 128, 45, 3);
     NIScreens.box(buf, 0, 48, 128, 1);
     var key = NILights.keyText(deck);
@@ -179,24 +179,25 @@ TraktorZ1MK2.filterText = function(side) {
     return (percent === 0 ? "" : v > 0 ? "+" : "-") + percent + "%";
 };
 
-// At rest: the Mixer FX in use, and the Beat FX under it.
+// At rest: the master tempo, the Mixer FX in use, and the Beat FX under it.
 TraktorZ1MK2.middleScreen = function() {
     if (this.middle && this.ticks < this.middle.until) {
         return NIScreens.titled(this.middle.title, this.middle.value);
     }
     var buf = NIScreens.buffer();
-    var name = this.mixerName(0);
-    if (this.mixerName(1) === name) {
-        NIScreens.centre(buf, 64, 4, name.length <= 6 ? "16x32" : "12x24", name);
+    var bpm = NIScreens.masterBpm();
+    NIScreens.centre(buf, 64, 0, "16x32", bpm > 0 ? bpm.toFixed(1) : "-");
+    var name = this.mixerName(0), other = this.mixerName(1);
+    var letters = this.cd ? "CD" : "AB";
+    if (other === name) {
+        NIScreens.centre(buf, 64, 28, "8x16", name);
+        NIScreens.text(buf, 0, 28, "8x16", letters[0]);
+        NIScreens.text(buf, 120, 28, "8x16", letters[1]);
     } else {
-        // The channels differ: left one on top.
-        var letters = this.cd ? "CD" : "AB";
-        NIScreens.centre(buf, 64, 3, "8x16", letters[0] + " " + name);
-        NIScreens.centre(buf, 64, 23, "8x16", letters[1] + " " + this.mixerName(1));
-    }
-    if (this.mixerName(1) === name) {
-        NIScreens.text(buf, 0, 4, "8x16", this.cd ? "C" : "A");
-        NIScreens.text(buf, 120, 4, "8x16", this.cd ? "D" : "B");
+        // The channels differ: each on its own side.
+        NIScreens.text(buf, 0, 28, "8x16", letters[0] + " " + name.slice(0, 5));
+        var right = other.slice(0, 5) + " " + letters[1];
+        NIScreens.text(buf, 128 - NIScreens.width("8x16", right), 28, "8x16", right);
     }
     var on = engine.getValue(this.BEAT_FX, "enabled");
     NIScreens.box(buf, 0, 44, 128, on ? 20 : 1);

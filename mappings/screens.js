@@ -236,6 +236,21 @@ NIScreens.beats = function(buf, deck, x, width, y, height, skip) {
     }
 };
 
+// Half a waveform, as openDJ draws it in half mode: from a baseline at row
+// base, upwards (dir 1) or hanging down from it (dir -1).
+NIScreens.half = function(buf, deck, x, width, base, bass, rest, dir) {
+    var full = this.buffer();
+    // Drawn about the middle row, then one side of it moved to the baseline.
+    this.wave(full, deck, x, width, 32, Math.min(bass, 31), Math.min(rest, 31));
+    for (var y = 0; y <= Math.min(Math.max(bass, rest), 31); y++) {
+        for (var i = 0; i < width; i++) {
+            if (this.lit(full, x + i, 32 - y * dir)) {
+                this.pixel(buf, x + i, base - y * dir);
+            }
+        }
+    }
+};
+
 // A text with a clear rim, readable on top of a waveform.
 NIScreens.outlined = function(buf, x, y, size, str) {
     for (var dx = -3; dx <= 3; dx++) {

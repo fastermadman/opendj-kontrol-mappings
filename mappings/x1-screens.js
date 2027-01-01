@@ -219,28 +219,24 @@ TraktorX1MK3.deckScreen = function(side) {
     return buf;
 };
 
-// The middle screen: the two decks' waveforms, one bar across, so two decks in
-// sync show their beats under each other. The master tempo sits in the gap
-// between them, with each deck's beat ticks on its own side of it.
+// The middle screen: the two decks' half waveforms, one bar across, mirrored
+// about the middle so that beats in sync read as one waveform. A hairline
+// along each outer edge shows how far that deck's track has got. The tempo is
+// on the Z1's middle screen.
 TraktorX1MK3.pairScreen = function() {
     var buf = NIScreens.buffer();
-    var mixing = this.mode === this.MODE_MIXER;
-    var taken = function(x) { return (x > 39 && x < 86) || (mixing && x < 40); };
     for (var side = 0; side < 2; side++) {
         var deck = this.deck(side);
-        var mid = side ? 51 : 12;
-        NIScreens.text(buf, 0, mid - 12, "12x24", "ABCD"[side + (this.cd ? 2 : 0)]);
-        NIScreens.wave(buf, deck, 14, 114, mid, 11, 7);
-        NIScreens.beats(buf, deck, 14, 114, side ? 32 : 27, 5, taken);
-        // A hairline along the outer edge: how far the track has got.
+        NIScreens.text(buf, 0, side ? 40 : 0, "12x24", "ABCD"[side + (this.cd ? 2 : 0)]);
+        NIScreens.half(buf, deck, 14, 114, side ? 32 : 31, 29, 18, side ? -1 : 1);
         var at = engine.getValue(deck, "track_loaded")
             ? Math.max(0, Math.min(1, engine.getValue(deck, "playposition"))) : 0;
         NIScreens.box(buf, 0, side ? 63 : 0, Math.round(128 * at), 1);
     }
-    var bpm = NIScreens.masterBpm();
-    NIScreens.centre(buf, 64, 24, "8x16", bpm > 0 ? bpm.toFixed(1) : "-");
-    if (mixing) {
-        NIScreens.text(buf, 14, 24, "8x16", "MIX");
+    // The playhead, through both.
+    NIScreens.box(buf, 14, 1, 1, 62);
+    if (this.mode === this.MODE_MIXER) {
+        NIScreens.text(buf, 0, 28, "5x8", "MIX");
     }
     return buf;
 };

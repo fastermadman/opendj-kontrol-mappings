@@ -235,10 +235,10 @@ index d791f5a..ab5734e 100644
 +pub use view::{render, Block, State, Theme, View};
 diff --git a/crates/screens/src/mk3.rs b/crates/screens/src/mk3.rs
 new file mode 100644
-index 0000000..f53407c
+index 0000000..c497756
 --- /dev/null
 +++ b/crates/screens/src/mk3.rs
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,430 @@
 +//! Two 480 x 272 views for the Maschine MK3: `mk3-jogs` (cover with a jog
 +//! ring, overview and phrase blocks per deck) and `mk3-decks` (the playing
 +//! decks stacked, with scrolling waveforms).
@@ -336,7 +336,8 @@ index 0000000..f53407c
 +        let s = d.waveform[from..to.min(d.waveform.len())]
 +            .iter()
 +            .fold([0u8; 4], |a, b| std::array::from_fn(|k| a[k].max(b[k])));
-+        column(f, x + col, y + h / 2, h / 2, s, if col < played { 0.4 } else { 1.0 });
++        let alpha = if col < played { 0.4 } else { 1.0 };
++        half_column(f, x + col, y + h - 1, h - 1, s, alpha);
 +    }
 +    for (at, c) in &d.cues {
 +        let cx = x + (at.clamp(0.0, 1.0) * w as f64) as i64;
@@ -351,6 +352,16 @@ index 0000000..f53407c
 +        let len = (s[band] as f64 / 255.0 * half as f64).round() as i64;
 +        for dy in -len..=len {
 +            f.blend(x, mid + dy, *c, alpha);
++        }
++    }
++}
++
++/// One column of a half waveform, up from `base`.
++fn half_column(f: &mut Frame, x: i64, base: i64, high: i64, s: [u8; 4], alpha: f32) {
++    for (band, c) in BANDS.iter().enumerate() {
++        let len = (s[band] as f64 / 255.0 * high as f64).round() as i64;
++        for dy in 0..=len {
++            f.blend(x, base - dy, *c, alpha);
 +        }
 +    }
 +}
@@ -442,7 +453,7 @@ index 0000000..f53407c
 +        return;
 +    }
 +    f.text(&d.title, (x + 26) as f64, (y + 18) as f64, 14.0, WHITE, 208.0);
-+    let (cx, cy, r) = ((x + 60) as f64, (y + 73) as f64, 47.0);
++    let (cx, cy, r) = ((x + 60) as f64, (y + 63) as f64, 39.0);
 +    match &d.cover {
 +        Some(cover) => f.disc(cover, cx, cy, r - 7.0, 0.0),
 +        None => f.ring(cx, cy, 0.0, r - 7.0, 0.0, t.panel, t.panel),
@@ -451,10 +462,11 @@ index 0000000..f53407c
 +    let turn = d.position * d.duration * 33.333 / 60.0;
 +    f.tick(cx, cy, r - 10.0, r + 1.0, turn.fract(), [0x2A, 0x8C, 0xFF]);
 +    let mid = (x + 174) as f64;
-+    centred(f, &format!("{:.1}", d.bpm), mid, (y + 52) as f64, 26.0, WHITE, 110.0);
-+    centred(f, &format!("{:+.1}%", d.rate_pct), mid, (y + 72) as f64, 13.0, DIM, 110.0);
++    centred(f, &format!("{:.1}", d.bpm), mid, (y + 48) as f64, 26.0, WHITE, 110.0);
++    centred(f, &format!("{:+.1}%", d.rate_pct), mid, (y + 66) as f64, 13.0, DIM, 110.0);
 +    let left = format!("-{}", clock(d.duration * (1.0 - d.position)));
-+    centred(f, &left, mid, (y + 98) as f64, 20.0, WHITE, 110.0);
++    centred(f, &left, mid, (y + 90) as f64, 20.0, WHITE, 110.0);
++    overview(f, d, x + 6, y + 104, 228, 16);
 +    blocks(f, d, x + 6, y + 122, 228, 12, true);
 +}
 +

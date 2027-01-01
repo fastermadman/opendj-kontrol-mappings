@@ -101,10 +101,9 @@ in and mix out. To set a cue, press the pad while it is empty.
   percent under the deck letter, a counter and the four beats of the bar. The counter gives the bars
   to the next drop, break or outro when one is within 16 bars, else the bars to
   the next 16. In a loop it shows the loop's size.
-- **Middle screen:** both decks' waveforms, one bar across, with the master
-  tempo between them. Bass is drawn as dots, mids and highs solid.
-- **Effect screens:** one fader per knob, solid when on and dotted when off. A
-  turned knob is shown large. Arrows show which way to turn to catch up.
+- **Middle screen:** both decks' half waveforms, one bar across, mirrored about
+  the middle, with a line along each outer edge for how far the track has got.
+  Bass is drawn as dots, mids and highs solid.
 
 SHIFT + the dry/wet knob is a tempo fader over openDJ's tempo range, clockwise
 is faster. It picks up: after the knob has done its other job, or the tempo was
@@ -140,7 +139,7 @@ Knobs, faders, CUE, EQ/STEMS and the deck switch work as in openDJ. Changed:
   Turn a knob and its first letter and amount (H 45%) take the countdown's
   place. Cutting a band shrinks it in
   the waveform. In STEMS mode, or with no track, you see faders instead.
-- **Middle screen:** the Mixer FX in use and the Beat FX.
+- **Middle screen:** the master tempo, the Mixer FX in use and the Beat FX.
 - **Lights:** the under-lights follow the kick and hats in the key colour. They
   respond to the EQ, dim when the fader is down and turn white on clipping.
   Buttons take the deck or effect colour.
