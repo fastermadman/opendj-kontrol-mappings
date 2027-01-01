@@ -11,6 +11,9 @@
     "category": "decks",
     "hid": [{"usb": "17cc:1600", "interface": 4}]
   },
+  "scripts": [
+    {"file": "Maschine-MK3.js", "prefix": "MaschineMK3"}
+  ],
   "lights": [
     {"control": "screen.left", "draw": "mk3-jogs", "fps": 15},
     {"control": "screen.right", "draw": "mk3-decks", "fps": 15}

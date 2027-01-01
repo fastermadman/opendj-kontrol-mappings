@@ -192,6 +192,26 @@ The icons in the splash screen and in the animation at the top are from
 `tools/make_sunrise.py` draws the splash sunrise and `tools/make_hero.py` the
 animation.
 
+## Maschine MK3 looper (Group H)
+
+openDJ's Looper deck on deck D, played from the pads. Works with `sh run.sh`
+and with `sh opendj/build-mk3.sh`. Not yet tried on the unit.
+
+| Control | Job |
+|---|---|
+| Group H | Pick the looper (refused while deck D plays a track) |
+| Pads 1-4 (bottom) | Layer 1-4: record on the next bar, overdub, play |
+| Pads 5-8 | Mute that layer |
+| Pads 9-12 | New loops are 1, 2, 4 or 8 bars (SHIFT + 12: 16) |
+| Pads 13-16 | Capture the last bars, undo, redo, input (mix, mic, aux, instrument) |
+| ERASE + pad 1-8 | Empty the layer in that column |
+| Knobs 1-4 | Level of layer 1-4 |
+| PLAY / STOP | Start or stop the loops |
+| Groups A-G | Leave the pads; the loops keep playing |
+
+Loops follow the tempo but change pitch with it: openDJ's looper has no key
+lock yet.
+
 ## Maschine MK3 screens (new look)
 
 openDJ's own screen views are fixed, so this needs openDJ built from source with
