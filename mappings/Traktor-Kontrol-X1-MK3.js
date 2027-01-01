@@ -53,6 +53,8 @@ TraktorX1MK3.init = function() {
     this.shift = false;
     this.cd = false;
     this.syncHeld = [false, false];
+    this.revHeld = [false, false];
+    this.bankSwitched = [false, false];
     this.loopPushed = [false, false];
     this.last = null;
     this.leds = new Uint8Array(49);
@@ -71,10 +73,6 @@ TraktorX1MK3.init = function() {
         }
         engine.softTakeover("[Channel" + d + "]", "volume", true);
         engine.softTakeover("[Channel" + d + "]", "rate", true);
-        // Six pads: start on bank B, where the Smart Cues are.
-        if (this.CUE_REV) {
-            engine.setValue("[Channel" + d + "]", "hotcue_page", 1);
-        }
     }
     // Start from where the controls are now, so the first press counts.
     var now = new Uint8Array(controller.getInputReport(0x01));
@@ -180,8 +178,9 @@ TraktorX1MK3.incomingData = function(data) {
             at(m, function(down) { this.hotcue(side, n, down); });
         });
         if (self.CUE_REV) {
-            at(map.cue, function(down) { this.cue(side, down); });
+            // REV first, so both in one report count as REV held.
             at(map.rev, function(down) { this.rev(side, down); });
+            at(map.cue, function(down) { this.cue(side, down); });
         }
         at(map.play, function(down) { this.play(side, down); });
         at(map.sync, function(down) { this.sync(side, down); });
@@ -388,15 +387,15 @@ TraktorX1MK3.loopPush = function(side, down) {
 // --- Hot cues and transport --------------------------------------------------
 
 // The hot cue on pad n. The bank openDJ shows for the deck (A: 1-8, B: 9-16)
-// is the one on the pads. With six pads, the two below the hot cue buttons are
-// always cues 5 and 6 (mix in and out, which Smart Cues never fills), and on
-// bank B the four buttons are Drop, Break, Drop 2 and Outro.
+// is the one on the pads. With six pads, bank A is your own cues 1-6, and bank B
+// is Smart Cues' Start, Intro end, Drop, Break, Drop 2 and Outro: All in and
+// Build are left out, being empty on most club tracks.
 TraktorX1MK3.pad = function(deck, n) {
     var page = Math.round(engine.getValue(deck, "hotcue_page"));
     if (!this.CUE_REV) {
         return n + 1 + 8 * page;
     }
-    return n < 4 ? n + 1 + 12 * page : n + 1;
+    return page ? [9, 10, 13, 14, 15, 16][n] : n + 1;
 };
 
 TraktorX1MK3.hotcue = function(side, n, down) {
@@ -411,13 +410,28 @@ TraktorX1MK3.pads = function(at) {
     return this.CUE_REV ? six : six.concat([at.rev, at.cue]);
 };
 
+// CUE while REV is held switches the pads between bank A and B instead.
 TraktorX1MK3.cue = function(side, down) {
+    if (down && this.revHeld[side]) {
+        var deck = this.deck(side);
+        engine.setValue(deck, "reverseroll", 0);
+        engine.setValue(deck, "hotcue_page", engine.getValue(deck, "hotcue_page") ? 0 : 1);
+        this.bankSwitched[side] = true;
+        this.lightAll();
+        return;
+    }
+    if (this.bankSwitched[side]) {
+        // The release of the press that switched.
+        this.bankSwitched[side] = false;
+        return;
+    }
     engine.setValue(this.deck(side), this.shift ? "start" : "cue_default", down ? 1 : 0);
 };
 
 // REV plays backwards while held, in flux; SHIFT + REV turns flux on or off.
 TraktorX1MK3.rev = function(side, down) {
     var deck = this.deck(side);
+    this.revHeld[side] = down && !this.shift;
     if (this.shift) {
         if (down) {
             script.toggleControl(deck, "slip_enabled");

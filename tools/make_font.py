@@ -7,7 +7,7 @@ import sys
 
 LATIN = list(range(32, 127)) + list(range(160, 256))
 # Spleen 5x8 leaves the letters past ASCII blank, so it keeps ASCII only.
-SIZES = {"5x8": list(range(32, 127)), "6x12": list(range(32, 127)), "8x16": LATIN, "12x24": list(range(32, 127)), "16x32": list(range(32, 127)),
+SIZES = {"5x8": list(range(32, 127)), "8x16": LATIN, "12x24": list(range(32, 127)), "16x32": list(range(32, 127)),
          "32x64": [ord(c) for c in " 0123456789ABCDm/.-"]}
 
 

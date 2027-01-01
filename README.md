@@ -80,18 +80,18 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 
 The pads differ between the two layouts. openDJ's bank A holds hot cues 1-8 and
 bank B holds 9-16; the pads follow the bank openDJ shows. SHIFT + a pad clears
-it. With six pads, openDJ starts on bank B, and the two buttons below the hot
-cue buttons are your mix in and mix out points on either bank.
+it. With six pads, hold REV and tap CUE to switch the deck between bank A, your
+own cues, and bank B, the Smart Cues.
 
 | | Eight cue pads | Six cue pads + CUE and REV |
 |---|---|---|
-| Four hot cue buttons | Cues 1-4 | Bank A: cues 1-4. Bank B: Drop, Break, Drop 2, Outro |
-| The two buttons below them | Cues 5-6 | Mix in, mix out (cues A5 and A6) |
+| Four hot cue buttons | Cues 1-4 | Bank A: cues 1-4. Bank B: Start, Intro end, Drop, Break |
+| The two buttons below them | Cues 5-6 | Bank A: cues 5-6. Bank B: Drop 2, Outro |
 | REV | Cue 7 | Plays backwards while held, in flux. SHIFT: flux on/off |
 | CUE | Cue 8 | Cue, as in openDJ. SHIFT: to start |
 
-Smart Cues only fills bank B, so it never takes the mix in and out pads. To set
-one, press it where you want it while it is empty.
+Smart Cues only fills bank B, so bank A stays yours, for example 5 and 6 as mix
+in and mix out. To set a cue, press the pad while it is empty.
 
 ### Screens
 

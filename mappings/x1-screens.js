@@ -153,14 +153,17 @@ TraktorX1MK3.deckScreen = function(side) {
     NIScreens.progress(buf, 20, engine.getValue(deck, "playposition"));
     // openDJ shares title and artist only from the builds after 0.9.8.
     NIScreens.text(buf, 26, 5, "8x16", engine.getText(deck, "title").slice(0, 12));
-    NIScreens.text(buf, 34, 19, "5x8", this.plain(engine.getText(deck, "artist")).slice(0, 18));
+    NIScreens.text(buf, 40, 19, "5x8", this.plain(engine.getText(deck, "artist")).slice(0, 17));
     // The tempo change under the deck letter; from 10% up without the decimal,
     // to stay clear of the artist.
     var percent = this.percent(deck);
     if (percent.length > 5) {
         percent = (parseFloat(percent) > 0 ? "+" : "") + Math.round(parseFloat(percent)) + "%";
     }
-    NIScreens.text(buf, 0, 17, "6x12", percent);
+    // Tall digits, with a small percent sign to leave the artist room.
+    var digits = percent.slice(0, -1);
+    NIScreens.text(buf, 0, 16, "8x16", digits);
+    NIScreens.text(buf, NIScreens.width("8x16", digits), 21, "5x8", "%");
     // The key under that, a size down when it is three characters.
     var key = this.key(deck).slice(0, 3);
     if (key.length > 2) {
