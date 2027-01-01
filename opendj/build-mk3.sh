@@ -2,7 +2,7 @@
 # Build openDJ with the Maschine MK3 screen views and start it. Your installed
 # openDJ apps are not changed. The first build takes a long time.
 #
-#   sh opendj/build-mk3.sh
+#   sh opendj/build-mk3.sh [--cue-rev]
 set -e
 commit=a2a9b6a6   # openDJ main, 2027-01-01
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,4 +18,4 @@ git checkout -q -f "$commit"
 rm -f crates/screens/src/mk3.rs
 git apply "$here/mk3-screens.patch"
 cargo build --release -p opendj
-OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh"
+OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh" "$@"
