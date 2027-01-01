@@ -53,8 +53,6 @@ TraktorX1MK3.init = function() {
     this.shift = false;
     this.cd = false;
     this.syncHeld = [false, false];
-    this.revHeld = [false, false];
-    this.bankSwitched = [false, false];
     this.loopPushed = [false, false];
     this.last = null;
     this.leds = new Uint8Array(49);
@@ -178,9 +176,8 @@ TraktorX1MK3.incomingData = function(data) {
             at(m, function(down) { this.hotcue(side, n, down); });
         });
         if (self.CUE_REV) {
-            // REV first, so both in one report count as REV held.
-            at(map.rev, function(down) { this.rev(side, down); });
             at(map.cue, function(down) { this.cue(side, down); });
+            at(map.rev, function(down) { this.rev(side, down); });
         }
         at(map.play, function(down) { this.play(side, down); });
         at(map.sync, function(down) { this.sync(side, down); });
@@ -410,31 +407,18 @@ TraktorX1MK3.pads = function(at) {
     return this.CUE_REV ? six : six.concat([at.rev, at.cue]);
 };
 
-// CUE while REV is held switches the pads between bank A and B instead.
 TraktorX1MK3.cue = function(side, down) {
-    if (down && this.revHeld[side]) {
-        var deck = this.deck(side);
-        engine.setValue(deck, "reverseroll", 0);
-        engine.setValue(deck, "hotcue_page", engine.getValue(deck, "hotcue_page") ? 0 : 1);
-        this.bankSwitched[side] = true;
-        this.lightAll();
-        return;
-    }
-    if (this.bankSwitched[side]) {
-        // The release of the press that switched.
-        this.bankSwitched[side] = false;
-        return;
-    }
     engine.setValue(this.deck(side), this.shift ? "start" : "cue_default", down ? 1 : 0);
 };
 
-// REV plays backwards while held, in flux; SHIFT + REV turns flux on or off.
+// REV plays backwards while held, in flux; SHIFT + REV switches the deck's pads
+// between bank A and B.
 TraktorX1MK3.rev = function(side, down) {
     var deck = this.deck(side);
-    this.revHeld[side] = down && !this.shift;
     if (this.shift) {
         if (down) {
-            script.toggleControl(deck, "slip_enabled");
+            engine.setValue(deck, "hotcue_page", engine.getValue(deck, "hotcue_page") ? 0 : 1);
+            this.lightAll();
         }
         return;
     }
@@ -625,7 +609,7 @@ TraktorX1MK3.lightAll = function() {
         });
         if (self.CUE_REV) {
             self.setLed(at.cue, self.BLUE + (engine.getValue(deck, "cue_indicator") ? 2 : 0));
-            self.setLed(at.rev, on(engine.getValue(deck, self.shift ? "slip_enabled" : "reverseroll")));
+            self.setLed(at.rev, on(engine.getValue(deck, self.shift ? "hotcue_page" : "reverseroll")));
         }
         // The arrows nudge.
         at.assign.forEach(function(led) { self.setLed(led, self.FX_DIM); });
