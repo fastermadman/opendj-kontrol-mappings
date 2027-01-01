@@ -24,8 +24,8 @@ These are young scripts. Read [Testing](#testing) before you use them at a gig. 
 ## Install
 
 You need openDJ in the Applications folder (made with version 0.9.8) and `git`.
-Turn on openDJ's **Smart Cues**: the drop countdown and the beat lights rely on
-them.
+Turn on openDJ's **Smart Cues** (Settings > Decks), and keep its defaults of
+bank B and 8 cues: the drop countdown and the beat lights rely on them.
 
 Pick one of the two X1 MK3 layouts.
 
@@ -80,17 +80,18 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 
 The pads differ between the two layouts. openDJ's bank A holds hot cues 1-8 and
 bank B holds 9-16; the pads follow the bank openDJ shows. SHIFT + a pad clears
-it.
+it. With six pads, openDJ starts on bank B, and the two buttons below the hot
+cue buttons are your mix in and mix out points on either bank.
 
 | | Eight cue pads | Six cue pads + CUE and REV |
 |---|---|---|
-| Four hot cue buttons | Cues 1-4 | Cues 1-4 |
-| The two buttons below them | Cues 5-6 | Cues 5-6 |
+| Four hot cue buttons | Cues 1-4 | Bank A: cues 1-4. Bank B: Drop, Break, Drop 2, Outro |
+| The two buttons below them | Cues 5-6 | Mix in, mix out (cues A5 and A6) |
 | REV | Cue 7 | Plays backwards while held, in flux. SHIFT: flux on/off |
 | CUE | Cue 8 | Cue, as in openDJ. SHIFT: to start |
 
-With six pads, cues 7-8 and 15-16 are not on the controller. With Smart Cues
-those last two are the second drop and the outro.
+Smart Cues only fills bank B, so it never takes the mix in and out pads. To set
+one, press it where you want it while it is empty.
 
 ### Screens
 

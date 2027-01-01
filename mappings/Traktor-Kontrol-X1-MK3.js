@@ -71,6 +71,10 @@ TraktorX1MK3.init = function() {
         }
         engine.softTakeover("[Channel" + d + "]", "volume", true);
         engine.softTakeover("[Channel" + d + "]", "rate", true);
+        // Six pads: start on bank B, where the Smart Cues are.
+        if (this.CUE_REV) {
+            engine.setValue("[Channel" + d + "]", "hotcue_page", 1);
+        }
     }
     // Start from where the controls are now, so the first press counts.
     var now = new Uint8Array(controller.getInputReport(0x01));
@@ -383,9 +387,16 @@ TraktorX1MK3.loopPush = function(side, down) {
 
 // --- Hot cues and transport --------------------------------------------------
 
-// The bank openDJ shows for the deck (A: 1-8, B: 9-16) is the one on the pads.
+// The hot cue on pad n. The bank openDJ shows for the deck (A: 1-8, B: 9-16)
+// is the one on the pads. With six pads, the two below the hot cue buttons are
+// always cues 5 and 6 (mix in and out, which Smart Cues never fills), and on
+// bank B the four buttons are Drop, Break, Drop 2 and Outro.
 TraktorX1MK3.pad = function(deck, n) {
-    return n + 1 + 8 * Math.round(engine.getValue(deck, "hotcue_page"));
+    var page = Math.round(engine.getValue(deck, "hotcue_page"));
+    if (!this.CUE_REV) {
+        return n + 1 + 8 * page;
+    }
+    return n < 4 ? n + 1 + 12 * page : n + 1;
 };
 
 TraktorX1MK3.hotcue = function(side, n, down) {
@@ -592,11 +603,11 @@ TraktorX1MK3.lightAll = function() {
             self.setLed(at.fx[n], pulse === null ? fxOn(lit)
                 : self.FX_DIM + (lit ? (pulse ? 3 : 1) : (pulse ? 1 : 0)));
         }
-        var page = Math.round(engine.getValue(deck, "hotcue_page"));
         self.pads(at).forEach(function(led, n) {
-            var set = engine.getValue(deck, "hotcue_" + self.pad(deck, n) + "_status") > 0;
-            // Bank B holds the Smart Cues, so each pad has its part's colour.
-            self.setLed(led, set ? (page ? NILights.PART_COLOURS[n] : color) + 2 : 0);
+            var cue = self.pad(deck, n);
+            var set = engine.getValue(deck, "hotcue_" + cue + "_status") > 0;
+            // Bank B holds the Smart Cues, so each has its part's colour.
+            self.setLed(led, set ? (cue > 8 ? NILights.PART_COLOURS[cue - 9] : color) + 2 : 0);
         });
         if (self.CUE_REV) {
             self.setLed(at.cue, self.BLUE + (engine.getValue(deck, "cue_indicator") ? 2 : 0));
