@@ -275,12 +275,19 @@ NIScreens.blank = function() {
 };
 
 // The tempo of the sync leader, else of a playing or loaded deck.
+// openDJ's master deck ([Link],master_deck): the playing sync leader, else the
+// deck that has been leading. Its instruments' scale Auto plays in its key.
+NIScreens.masterDeck = function() {
+    var n = Math.round(engine.getValue("[Link]", "master_deck"));
+    return n ? "[Channel" + n + "]" : "";
+};
+
 NIScreens.masterBpm = function() {
     var decks = [1, 2, 3, 4].map(function(d) { return "[Channel" + d + "]"; });
     var find = function(key) {
         return decks.filter(function(deck) { return engine.getValue(deck, key) > 0; })[0];
     };
-    var deck = find("sync_leader") || find("play") || find("track_loaded");
+    var deck = this.masterDeck() || find("sync_leader") || find("play") || find("track_loaded");
     return deck ? engine.getValue(deck, "bpm") : 0;
 };
 

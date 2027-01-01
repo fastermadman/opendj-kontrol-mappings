@@ -179,14 +179,22 @@ TraktorZ1MK2.filterText = function(side) {
     return (percent === 0 ? "" : v > 0 ? "+" : "-") + percent + "%";
 };
 
-// At rest: the master tempo, the Mixer FX in use, and the Beat FX under it.
+// At rest: the master tempo and key, the Mixer FX in use, and the Beat FX under it.
 TraktorZ1MK2.middleScreen = function() {
     if (this.middle && this.ticks < this.middle.until) {
         return NIScreens.titled(this.middle.title, this.middle.value);
     }
     var buf = NIScreens.buffer();
     var bpm = NIScreens.masterBpm();
-    NIScreens.centre(buf, 64, 0, "16x32", bpm > 0 ? bpm.toFixed(1) : "-");
+    var tempo = bpm > 0 ? bpm.toFixed(1) : "-";
+    var master = NIScreens.masterDeck();
+    var key = master ? NILights.keyText(master) : "";
+    if (key) {
+        NIScreens.text(buf, 2, 0, "16x32", tempo);
+        NIScreens.text(buf, 126 - NIScreens.width("12x24", key), 4, "12x24", key);
+    } else {
+        NIScreens.centre(buf, 64, 0, "16x32", tempo);
+    }
     var name = this.mixerName(0), other = this.mixerName(1);
     var letters = this.cd ? "CD" : "AB";
     if (other === name) {

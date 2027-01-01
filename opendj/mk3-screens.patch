@@ -1,5 +1,35 @@
+diff --git a/crates/app/src/browser/smart_cues.rs b/crates/app/src/browser/smart_cues.rs
+index 1ff188bd..872506cf 100644
+--- a/crates/app/src/browser/smart_cues.rs
++++ b/crates/app/src/browser/smart_cues.rs
+@@ -44,9 +44,15 @@ pub fn placing() -> Placing {
+     }
+ }
+ 
++/// "On every track": the setting, or OPENDJ_SMART_CUES for a controller
++/// setup that shows them on its pads.
++fn every_track() -> bool {
++    std::env::var_os("OPENDJ_SMART_CUES").is_some() || settings::flag(ON_KEY, false)
++}
++
+ /// The Smart Cues settings, or None while Smart Cues are off.
+ pub fn chosen() -> Option<Placing> {
+-    settings::flag(ON_KEY, false).then(placing)
++    every_track().then(placing)
+ }
+ 
+ /// Whether a deck shows Smart cues: what its button chose for the track
+@@ -57,7 +63,7 @@ pub(super) fn wanted(choice: Option<bool>, every_track: bool) -> bool {
+ 
+ /// How deck watch `w` places Smart cues now, or None while it shows none.
+ fn wanted_for(w: &CueWatch) -> Option<Placing> {
+-    wanted(w.smart_on, settings::flag(ON_KEY, false)).then(placing)
++    wanted(w.smart_on, every_track()).then(placing)
+ }
+ 
+ /// The Smart cues for a track with cues `own`, phrases `found`, placed as
 diff --git a/crates/app/src/main.rs b/crates/app/src/main.rs
-index 2d86ce2..3188679 100644
+index 2d86ce2d..31886798 100644
 --- a/crates/app/src/main.rs
 +++ b/crates/app/src/main.rs
 @@ -1416,6 +1416,44 @@ fn run(graphics: Rc<graphics::Choice>) -> Result<(), Box<dyn std::error::Error>>
@@ -48,7 +78,7 @@ index 2d86ce2..3188679 100644
          let loaded = engine.loaded_tracks();
          opendj_controllers::waves::set_cover_source(Some(std::sync::Arc::new(
 diff --git a/crates/controllers/src/display.rs b/crates/controllers/src/display.rs
-index 264890b..a2137c5 100644
+index 264890b8..db3cbe55 100644
 --- a/crates/controllers/src/display.rs
 +++ b/crates/controllers/src/display.rs
 @@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
@@ -60,7 +90,7 @@ index 264890b..a2137c5 100644
  use opendj_screens::{encode, render, Format, Frame, Pixels, Theme, View};
  use serde_json::Value;
  
-@@ -106,7 +106,13 @@ pub(crate) struct Screen {
+@@ -106,7 +106,14 @@ pub(crate) struct Screen {
      pub(crate) sink: Sink,
      /// The deck's track as last seen, to fetch its cover and waveform again
      /// only when it changes.
@@ -72,10 +102,11 @@ index 264890b..a2137c5 100644
 +#[derive(Default)]
 +struct DeckCache {
 +    track: Option<(String, f64)>,
++    fetched: Option<Instant>,
      cover: Option<Frame>,
      waveform: Vec<[u8; 4]>,
  }
-@@ -132,9 +138,7 @@ impl Screen {
+@@ -132,9 +139,7 @@ impl Screen {
              last: None,
              due: Instant::now(),
              sink,
@@ -86,7 +117,7 @@ index 264890b..a2137c5 100644
          }
      }
  
-@@ -192,6 +196,9 @@ impl Screen {
+@@ -192,6 +197,9 @@ impl Screen {
          let mut state = State::default();
          match self.def.view {
              View::Deck | View::Jog | View::Waveform => state.deck = self.deck(registry, n),
@@ -96,28 +127,34 @@ index 264890b..a2137c5 100644
              View::Fx => {
                  let unit = format!("[EffectRack1_EffectUnit{n}]");
                  state.heading = format!("FX {n}");
-@@ -252,13 +259,14 @@ impl Screen {
+@@ -251,14 +259,18 @@ impl Screen {
+         let duration = get(registry, &g, "duration");
          let title = crate::texts::text(&g, "title");
          let loaded = get(registry, &g, "track_loaded") > 0.0;
-         // A new track: its cover and waveform, once.
+-        // A new track: its cover and waveform, once.
 -        if self.track != (title.clone(), duration) {
 -            self.track = (title.clone(), duration);
 -            self.cover = loaded.then(|| cover(&g)).flatten();
 -            self.waveform = if loaded { slices(&g) } else { Vec::new() };
 -        } else if loaded && self.waveform.is_empty() {
-+        let cache = &mut self.decks[usize::from(n - 1)];
-+        if cache.track != Some((title.clone(), duration)) {
-+            cache.track = Some((title.clone(), duration));
-+            cache.cover = loaded.then(|| cover(&g)).flatten();
-+            cache.waveform = if loaded { slices(&g) } else { Vec::new() };
-+        } else if loaded && cache.waveform.is_empty() {
-             // Analysis may still be running: ask again now and then.
+-            // Analysis may still be running: ask again now and then.
 -            self.waveform = slices(&g);
-+            cache.waveform = slices(&g);
++        // A new track's cover and waveform, then again every second: the
++        // waveform grows while the track is analysed, and the cover is
++        // looked up after the load.
++        let cache = &mut self.decks[usize::from(n - 1)];
++        let new = cache.track != Some((title.clone(), duration));
++        if new || cache.fetched.is_none_or(|at| at.elapsed() >= REFETCH) {
++            cache.track = Some((title.clone(), duration));
++            cache.fetched = Some(Instant::now());
++            if new || cache.cover.is_none() {
++                cache.cover = loaded.then(|| cover(&g)).flatten();
++            }
++            cache.waveform = if loaded { slices(&g) } else { Vec::new() };
          }
          let cues = (1..=16)
              .filter(|k| get(registry, &g, &format!("hotcue_{k}_enabled")) > 0.0)
-@@ -275,19 +283,46 @@ impl Screen {
+@@ -275,19 +287,46 @@ impl Screen {
                  })
              })
              .collect();
@@ -167,8 +204,18 @@ index 264890b..a2137c5 100644
              cues,
          }
      }
+@@ -296,6 +335,9 @@ impl Screen {
+ /// Waveform slices a second the deck views keep.
+ const WAVE_RATE: f64 = 20.0;
+ 
++/// How often the deck views ask for the waveform again.
++const REFETCH: Duration = Duration::from_secs(1);
++
+ /// The deck's waveform, four bands a slice.
+ fn slices(group: &str) -> Vec<[u8; 4]> {
+     crate::waves::for_group(group, WAVE_RATE)
 diff --git a/crates/controllers/src/waves.rs b/crates/controllers/src/waves.rs
-index cccdfa8..11cf565 100644
+index cccdfa8b..11cf5657 100644
 --- a/crates/controllers/src/waves.rs
 +++ b/crates/controllers/src/waves.rs
 @@ -50,6 +50,31 @@ pub fn set_cover_source(source: Option<CoverSource>) {
@@ -204,7 +251,7 @@ index cccdfa8..11cf565 100644
  fn deck_of(group: &str) -> Option<usize> {
      group
 diff --git a/crates/mapping/src/mapping.rs b/crates/mapping/src/mapping.rs
-index 864ab72..98fc47f 100644
+index 864ab72b..98fc47f4 100644
 --- a/crates/mapping/src/mapping.rs
 +++ b/crates/mapping/src/mapping.rs
 @@ -149,7 +149,9 @@ pub const WHENS: &[&str] = &["press", "release", "long", "tap", "double"];
@@ -219,7 +266,7 @@ index 864ab72..98fc47f 100644
  /// A row's `curve` as a power: `log` 0.5, `exp` 2, a number as it is;
  /// `None` when it isn't one.
 diff --git a/crates/screens/src/lib.rs b/crates/screens/src/lib.rs
-index d791f5a..ab5734e 100644
+index d791f5a1..ab5734ef 100644
 --- a/crates/screens/src/lib.rs
 +++ b/crates/screens/src/lib.rs
 @@ -10,8 +10,9 @@
@@ -235,7 +282,7 @@ index d791f5a..ab5734e 100644
 +pub use view::{render, Block, State, Theme, View};
 diff --git a/crates/screens/src/mk3.rs b/crates/screens/src/mk3.rs
 new file mode 100644
-index 0000000..c497756
+index 00000000..c4977565
 --- /dev/null
 +++ b/crates/screens/src/mk3.rs
 @@ -0,0 +1,430 @@
@@ -670,7 +717,7 @@ index 0000000..c497756
 +    }
 +}
 diff --git a/crates/screens/src/view.rs b/crates/screens/src/view.rs
-index 19c9b99..fcfe352 100644
+index 19c9b99b..fcfe3520 100644
 --- a/crates/screens/src/view.rs
 +++ b/crates/screens/src/view.rs
 @@ -21,11 +21,17 @@ pub enum View {
@@ -763,7 +810,7 @@ index 19c9b99..fcfe352 100644
              knobs: [
                  "Time", "Feedback", "Mix", "Low Cut", "Size", "Damp", "Width", "Mix",
 diff --git a/website/schema/controller-mapping/2/mapping.json b/website/schema/controller-mapping/2/mapping.json
-index 67798b1..a2b231a 100644
+index 67798b19..a2b231a2 100644
 --- a/website/schema/controller-mapping/2/mapping.json
 +++ b/website/schema/controller-mapping/2/mapping.json
 @@ -269,7 +269,7 @@

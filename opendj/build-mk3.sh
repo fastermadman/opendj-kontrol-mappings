@@ -18,4 +18,4 @@ git checkout -q -f "$commit"
 rm -f crates/screens/src/mk3.rs
 git apply "$here/mk3-screens.patch"
 cargo build --release -p opendj
-OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh" "$@"
+OPENDJ_SMART_CUES=1 OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh" "$@"
