@@ -80,16 +80,16 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 
 The pads differ between the two layouts. openDJ's bank A holds hot cues 1-8 and
 bank B holds 9-16; the pads follow the bank openDJ shows. SHIFT + a pad clears
-it. With six pads, SHIFT + REV switches the deck between bank A, your
-own cues, and bank B, the Smart Cues, and SHIFT + CUE turns flux (openDJ's Slip) on
+it. With six pads, SHIFT + CUE switches the deck between bank A, your
+own cues, and bank B, the Smart Cues, and SHIFT + REV turns flux (openDJ's Slip) on
 or off. The deck screen names the bank as you switch, and shows FLUX while it is on.
 
 | | Eight cue pads | Six cue pads + CUE and REV |
 |---|---|---|
 | Four hot cue buttons | Cues 1-4 | Bank A: cues 1-4. Bank B: Start, Intro end, Drop, Break |
 | The two buttons below them | Cues 5-6 | Bank A: cues 5-6. Bank B: Drop 2, Outro |
-| REV | Cue 7 | Plays backwards while held, in flux. SHIFT: bank A or B |
-| CUE | Cue 8 | Cue, as in openDJ. SHIFT: flux on/off |
+| REV | Cue 7 | Plays backwards while held, in flux. SHIFT: flux on/off |
+| CUE | Cue 8 | Cue, as in openDJ. SHIFT: bank A or B |
 
 Smart Cues only fills bank B, so bank A stays yours, for example 5 and 6 as mix
 in and mix out. To set a cue, press the pad while it is empty.
@@ -117,7 +117,7 @@ of openDJ; 0.9.8 does not share them with scripts.
 
 ### Lights
 
-- Pads take the deck colour, or openDJ's part colours on bank B.
+- Pads take the deck colour, or part colours on bank B (white where the part differs from track to track).
 - PLAY pulses on the beat. SYNC blinks when this deck is out of tempo or beat.
 - **Under-lights**, most urgent first: white blink in the last 30 seconds; green
   in a loop; a blink that speeds up from 8 bars before a drop, break or outro,

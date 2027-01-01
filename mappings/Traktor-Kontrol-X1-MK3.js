@@ -407,12 +407,13 @@ TraktorX1MK3.pads = function(at) {
     return this.CUE_REV ? six : six.concat([at.rev, at.cue]);
 };
 
-// SHIFT + CUE turns flux (openDJ calls it Slip) on or off.
+// SHIFT + CUE switches the deck's pads between bank A and B.
 TraktorX1MK3.cue = function(side, down) {
     var deck = this.deck(side);
     if (this.shift) {
         if (down) {
-            script.toggleControl(deck, "slip_enabled");
+            engine.setValue(deck, "hotcue_page", engine.getValue(deck, "hotcue_page") ? 0 : 1);
+            this.view[side] = {kind: "bank", until: this.ticks + NIScreens.HOLD};
             this.lightAll();
         }
         return;
@@ -420,14 +421,13 @@ TraktorX1MK3.cue = function(side, down) {
     engine.setValue(deck, "cue_default", down ? 1 : 0);
 };
 
-// REV plays backwards while held, in flux; SHIFT + REV switches the deck's pads
-// between bank A and B.
+// REV plays backwards while held, in flux; SHIFT + REV turns flux (openDJ calls
+// it Slip) on or off.
 TraktorX1MK3.rev = function(side, down) {
     var deck = this.deck(side);
     if (this.shift) {
         if (down) {
-            engine.setValue(deck, "hotcue_page", engine.getValue(deck, "hotcue_page") ? 0 : 1);
-            this.view[side] = {kind: "bank", until: this.ticks + NIScreens.HOLD};
+            script.toggleControl(deck, "slip_enabled");
             this.lightAll();
         }
         return;
@@ -618,10 +618,10 @@ TraktorX1MK3.lightAll = function() {
             self.setLed(led, set ? (cue > 8 ? NILights.PART_COLOURS[cue - 9] : color) + 2 : 0);
         });
         if (self.CUE_REV) {
-            // With SHIFT held, CUE shows flux and REV the bank.
+            // With SHIFT held, CUE shows the bank and REV flux.
             self.setLed(at.cue, self.BLUE
-                + (engine.getValue(deck, self.shift ? "slip_enabled" : "cue_indicator") ? 2 : 0));
-            self.setLed(at.rev, on(engine.getValue(deck, self.shift ? "hotcue_page" : "reverseroll")));
+                + (engine.getValue(deck, self.shift ? "hotcue_page" : "cue_indicator") ? 2 : 0));
+            self.setLed(at.rev, on(engine.getValue(deck, self.shift ? "slip_enabled" : "reverseroll")));
         }
         // The arrows nudge.
         at.assign.forEach(function(led) { self.setLed(led, self.FX_DIM); });
