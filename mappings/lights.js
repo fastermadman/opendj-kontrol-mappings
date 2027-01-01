@@ -187,8 +187,10 @@ NILights.wave = function(deck, perSecond) {
 };
 
 // openDJ's Smart Cues in pad order (Start, Intro end, All in, Build, Drop,
-// Break, Drop 2, Outro), in the colours it draws those parts.
-NILights.PART_COLOURS = [0x24, 0x28, 0x1C, 0x34, 0x04, 0x0C, 0x04, 0x24];
+// Break, Drop 2, Outro), in the colour of the part each one is. openDJ colours
+// a cue by the phrase it lands in and a script can't read that, so Intro end and
+// All in, whose phrase differs from track to track, are white.
+NILights.PART_COLOURS = [0x2C, 0x44, 0x44, 0x30, 0x04, 0x0C, 0x04, 0x2C];
 
 // The deck's key as Open Key, "" when unknown.
 NILights.keyText = function(deck) {

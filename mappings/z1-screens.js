@@ -96,7 +96,7 @@ TraktorZ1MK2.filterScreen = function(side) {
 };
 
 // A side screen is the deck's waveform; a knob being turned writes its amount
-// across it. Stems, and a deck with no track, show the four faders.
+// under it. Stems, and a deck with no track, show the four faders.
 TraktorZ1MK2.sideScreen = function(side) {
     var frame = Math.floor(this.ticks / 3) % 3 - 1;
     var touched = this.touched[side];
@@ -105,14 +105,12 @@ TraktorZ1MK2.sideScreen = function(side) {
     var pick = function(k) { return NIScreens.pick(knobs[k], faders[k][1]); };
     var turned = touched && this.ticks < touched.until ? touched.k : null;
     if (!this.stems[side] && engine.getValue(this.deck(side), "track_loaded")) {
-        var screen = this.waveScreen(side, turned !== null);
-        if (turned === 4) {
-            this.amount(screen, this.mixerName(side), this.filterText(side), null, frame);
-        } else if (turned !== null) {
-            this.amount(screen, faders[turned][0], Math.round(faders[turned][1] * 100) + "%",
-                pick(turned), frame);
-        }
-        return screen;
+        // The knob or effect by its first letter: G, H, M, L, or F for Filter.
+        var amount = turned === null ? null : turned === 4
+            ? {name: this.mixerName(side).charAt(0), value: this.filterText(side), pick: null}
+            : {name: faders[turned][0].charAt(0),
+                value: Math.round(faders[turned][1] * 100) + "%", pick: pick(turned)};
+        return this.waveScreen(side, amount, frame);
     }
     if (turned === 4) {
         return this.filterScreen(side);
@@ -129,51 +127,47 @@ TraktorZ1MK2.sideScreen = function(side) {
     return buf;
 };
 
-// A knob's name and amount over the waveform, with the way to turn it if its
-// position differs from the software's value.
-TraktorZ1MK2.amount = function(buf, name, value, pick, frame) {
-    var room = pick === null ? 124 : 104;
-    var str = name + " " + value;
-    var size = NIScreens.width("12x24", str) <= room ? "12x24" : "8x16";
-    var x = 64 - Math.floor(NIScreens.width(size, str) / 2) + (pick === null ? 0 : 8);
-    // Its foot just above the hairline, clear of the middle of the waveform.
-    var y = size === "12x24" ? 24 : 30;
-    NIScreens.outlined(buf, x, y, size, str);
-    if (pick !== null) {
-        NIScreens.box(buf, x - 15, 27, 13, 19, 0);
-        NIScreens.chevrons(buf, x - 13, 32 + (pick ? 2 : -2), pick, frame, 1);
-    }
-};
-
-// The track's progress, the waveform, then under a hairline the key, the bars
-// to the next part when one is coming, and the time left.
-// raised: the waveform moves up, smaller, to leave room for a knob's amount.
-TraktorZ1MK2.waveScreen = function(side, raised) {
+// The track's progress, the waveform, then under a hairline the key (a shift
+// raised beside it), the time left, and between them the knob being turned,
+// else the bars to the next part when one is coming.
+TraktorZ1MK2.waveScreen = function(side, amount, frame) {
     var deck = this.deck(side);
     var buf = NIScreens.buffer();
     NIScreens.progress(buf, 0, engine.getValue(deck, "playposition"));
-    if (raised) {
-        NIScreens.wave(buf, deck, 0, 128, 15, 9, 7);
-    } else {
-        NIScreens.wave(buf, deck, 0, 128, 25, 18, 11);
-    }
+    NIScreens.wave(buf, deck, 0, 128, 25, 18, 11);
     NIScreens.beats(buf, deck, 0, 128, 45, 3);
     NIScreens.box(buf, 0, 48, 128, 1);
     var key = NILights.keyText(deck);
     NIScreens.text(buf, 0, 49, "8x16", key);
+    var start = NIScreens.width("8x16", key);
+    var shift = Math.round(engine.getValue(deck, "pitch"));
+    if (shift) {
+        var raised = (shift > 0 ? "+" : "") + shift;
+        NIScreens.text(buf, start + 1, 50, "5x8", raised);
+        start += 1 + NIScreens.width("5x8", raised);
+    }
     var left = Math.max(0, Math.round(engine.getValue(deck, "duration")
         * (1 - engine.getValue(deck, "playposition"))));
     var time = "-" + Math.floor(left / 60) + ":" + ("0" + (left % 60)).slice(-2);
     var end = 128 - NIScreens.width("8x16", time);
     NIScreens.text(buf, end, 49, "8x16", time);
-    var next = NILights.next(deck);
-    if (next && next.beats <= 64) {
-        var room = end - NIScreens.width("8x16", key);
-        var count = next.name + " " + Math.ceil(next.beats / 4);
-        if (NIScreens.width("8x16", count) > room) {
-            count = next.name + Math.ceil(next.beats / 4);
-        }
-        NIScreens.centre(buf, end - Math.floor(room / 2), 49, "8x16", count);
+    var room = end - start;
+    var next = amount ? null : NILights.next(deck);
+    var str = "";
+    if (amount) {
+        str = amount.name + " " + amount.value;
+    } else if (next && next.beats <= 64) {
+        str = next.name + " " + Math.ceil(next.beats / 4);
+    }
+    // The arrows that say which way to turn take room left of the amount.
+    var arrows = amount && amount.pick !== null ? 11 : 0;
+    if (NIScreens.width("8x16", str) + arrows > room - 8) {
+        str = str.replace(" ", "");
+    }
+    var x = start + Math.floor((room - NIScreens.width("8x16", str) + arrows) / 2);
+    NIScreens.text(buf, x, 49, "8x16", str);
+    if (arrows) {
+        NIScreens.chevrons(buf, x - 11, 51 + (amount.pick ? 1 : -1), amount.pick, frame, 1);
     }
     return buf;
 };
