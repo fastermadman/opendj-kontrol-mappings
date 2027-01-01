@@ -435,9 +435,16 @@ TraktorX1MK3.rev = function(side, down) {
     engine.setValue(deck, "reverseroll", down ? 1 : 0);
 };
 
+// SHIFT + PLAY taps the tempo, as openDJ's Tap button does: it sets the
+// track's own BPM.
 TraktorX1MK3.play = function(side, down) {
-    if (down) {
-        script.toggleControl(this.deck(side), "play");
+    var deck = this.deck(side);
+    if (this.shift) {
+        engine.setValue(deck, "bpm_tap", down ? 1 : 0);
+    } else if (down) {
+        script.toggleControl(deck, "play");
+    } else {
+        engine.setValue(deck, "bpm_tap", 0);
     }
 };
 

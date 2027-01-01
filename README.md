@@ -76,7 +76,7 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 | SYNC held + loop turn | Tempo, in bigger steps with the encoder pushed | |
 | SYNC | Sync on/off | Make this deck the leader |
 | Arrows above the pads | Nudge | Jump by the loop length |
-| PLAY | Play/pause | |
+| PLAY | Play/pause | Tap tempo (sets the track's BPM) |
 
 The pads differ between the two layouts. openDJ's bank A holds hot cues 1-8 and
 bank B holds 9-16; the pads follow the bank openDJ shows. SHIFT + a pad clears
