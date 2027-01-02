@@ -12,12 +12,13 @@ TraktorX1MK3.remaining = function(deck) {
 TraktorX1MK3.mixerRows = function(side) {
     var deck = this.deck(side);
     var eq = "[EqualizerRack1_" + deck + "_Effect1]";
+    var letter = "ABCD"[side + (this.cd ? 2 : 0)];
     var rows = ["HIGH", "MID", "LOW"].map(function(name, n) {
         // Lit while the band is in, dotted while its button kills it.
-        return [name + " " + "AB"[side], engine.getParameter(eq, "parameter" + (3 - n)),
+        return [name + " " + letter, engine.getParameter(eq, "parameter" + (3 - n)),
             !engine.getValue(eq, "button_parameter" + (3 - n)), true];
     });
-    rows.push(["VOL " + "AB"[side], engine.getParameter(deck, "volume"), true]);
+    rows.push(["VOL " + letter, engine.getParameter(deck, "volume"), true]);
     return rows;
 };
 
@@ -34,7 +35,7 @@ TraktorX1MK3.effectRows = function(side) {
 
 TraktorX1MK3.fxScreen = function(side) {
     var frame = Math.floor(this.ticks / 3) % 3 - 1;
-    var rows = this.mode === this.MODE_MIXER ? this.mixerRows(side) : this.effectRows(side);
+    var rows = this.mixer ? this.mixerRows(side) : this.effectRows(side);
     var self = this;
     var pick = function(k) { return NIScreens.pick(self.knobs[side][k], rows[k][1]); };
     var division = this.division[side];
@@ -228,7 +229,7 @@ TraktorX1MK3.pairScreen = function() {
     }
     // The playhead, through both.
     NIScreens.box(buf, 14, 1, 1, 62);
-    if (this.mode === this.MODE_MIXER) {
+    if (this.mixer) {
         NIScreens.text(buf, 0, 28, "5x8", "MIX");
     }
     return buf;

@@ -183,13 +183,12 @@ NIScreens.percent = function(deck) {
     return (percent > 0.05 ? "+" : "") + (Math.abs(percent) < 0.05 ? 0 : percent).toFixed(1) + "%";
 };
 
-// Beats across a deck's waveform: they follow openDJ's zoom, showing ZOOM of
-// the time its large waveform does (which is 10 s at step 8, each step out
-// 1.33 times more), else 4.
-NIScreens.ZOOM = 0.5;
+// Beats across a deck's waveform: they follow openDJ's zoom, showing the same
+// time as its large waveform does (10 s at step 8, each step out 1.33 times
+// more), else 4.
 NIScreens.span = function(deck) {
     var level = engine.getValue(deck, "waveform_zoom");
-    var seconds = this.ZOOM * 10 * Math.pow(1.3338821889262567, 8 - level);
+    var seconds = 10 * Math.pow(1.3338821889262567, 8 - level);
     return level ? seconds * (NILights.bpm(deck) || 120) / 60 : 4;
 };
 

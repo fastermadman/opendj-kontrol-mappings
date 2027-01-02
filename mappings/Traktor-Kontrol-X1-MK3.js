@@ -27,7 +27,7 @@
 //   35-36 assign R, 37-42 right underglow, 44-49 left (colour code)
 //
 // MODE switches between decks A+B with effect units 1+2 and decks C+D with
-// units 3+4.
+// units 3+4. A double click turns the top section into the mixer, and back.
 
 var TraktorX1MK3 = {};
 
@@ -35,10 +35,8 @@ var TraktorX1MK3 = {};
 // run.sh turns it on when installed with --cue-rev.
 TraktorX1MK3.CUE_REV = false;
 
-// Modes of the top section, stepped by MODE.
-TraktorX1MK3.MODE_FX12 = 0;
-TraktorX1MK3.MODE_FX34 = 1;
-TraktorX1MK3.MODE_MIXER = 2;
+// Two presses of MODE closer together than this are a double click.
+TraktorX1MK3.DOUBLE_CLICK = 350;
 
 // A light's byte is a palette colour: (colour << 2) + brightness 0-3.
 // Idle buttons are dim and active ones bright, as in Traktor: deck buttons
@@ -49,10 +47,12 @@ TraktorX1MK3.FX_ON = 0x0E;
 TraktorX1MK3.FX_DIM = 0x0C;
 
 TraktorX1MK3.init = function() {
-    this.mode = this.MODE_FX12;
     this.shift = false;
     this.cd = false;
+    this.mixer = false;
+    this.modeAt = 0;
     this.syncHeld = [false, false];
+    this.nudging = [[false, false], [false, false]];
     this.loopPushed = [false, false];
     this.last = null;
     this.leds = new Uint8Array(49);
@@ -138,7 +138,7 @@ TraktorX1MK3.deck = function(side) {
 };
 
 TraktorX1MK3.unit = function(side) {
-    var n = side + 1 + (this.mode === this.MODE_FX34 ? 2 : 0);
+    var n = side + 1 + (this.cd ? 2 : 0);
     return "[EffectRack1_EffectUnit" + n + "]";
 };
 
@@ -175,9 +175,13 @@ TraktorX1MK3.incomingData = function(data) {
     at([4, 0x80], function(down) {
         // SHIFT + MODE is the controller's own MIDI mode combination.
         if (down && !this.shift) {
-            // Decks A+B, then C+D, then the mixer for A+B.
-            this.mode = (this.mode + 1) % 3;
-            this.cd = this.mode === this.MODE_FX34;
+            // A press swaps the decks at once. A second one right after
+            // swaps them back and turns the mixer on or off instead.
+            var now = Date.now();
+            var double = now - this.modeAt < this.DOUBLE_CLICK;
+            this.cd = !this.cd;
+            this.mixer = this.mixer !== double;
+            this.modeAt = double ? 0 : now;
             this.forgetPickup();
             this.touched = [null, null];
             this.division = [null, null];
@@ -253,7 +257,7 @@ TraktorX1MK3.step = function(before, now) {
 // --- Top section: effect units, or the mixer -------------------------------
 
 TraktorX1MK3.knob = function(side, k, value) {
-    if (this.mode === this.MODE_MIXER) {
+    if (this.mixer) {
         var deck = this.deck(side);
         if (k === 3) {
             engine.setParameter(deck, "volume", value);
@@ -323,7 +327,7 @@ TraktorX1MK3.fxButton = function(side, n, down) {
         }
         return;
     }
-    if (this.mode === this.MODE_MIXER) {
+    if (this.mixer) {
         var deck = this.deck(side);
         if (n === 3) {
             script.toggleControl(deck, "pfl");
@@ -485,6 +489,7 @@ TraktorX1MK3.sync = function(side, down) {
 // SHIFT jumps by the loop's length, and takes an active loop along.
 TraktorX1MK3.nudge = function(side, dir, down) {
     var deck = this.deck(side);
+    this.nudging[side][dir > 0 ? 1 : 0] = down;
     if (this.shift) {
         if (down && engine.getValue(deck, "loop_enabled")) {
             engine.setValue(deck, "loop_move_loops", dir);
@@ -617,14 +622,14 @@ TraktorX1MK3.lightAll = function() {
     var on = function(v) { return v ? self.ON : self.DIM; };
     var fxOn = function(v) { return v ? self.FX_ON : self.FX_DIM; };
     this.setLed(1, on(this.shift));
-    // MODE: dim for A+B, bright for C+D, green for the mixer.
-    this.setLed(34, this.mode === this.MODE_MIXER ? this.GREEN + 2 : on(this.cd));
+    // MODE: dim for A+B, bright for C+D; green while the mixer is on.
+    this.setLed(34, this.mixer ? this.GREEN + (this.cd ? 3 : 0) : on(this.cd));
     this.LIGHTS.forEach(function(at, side) {
         var deck = self.deck(side);
         var color = NILights.deckColour(deck);
         for (var n = 0; n < 4; n++) {
             var lit;
-            if (self.mode === self.MODE_MIXER) {
+            if (self.mixer) {
                 lit = n === 3 ? engine.getValue(deck, "pfl")
                     : engine.getValue("[EqualizerRack1_" + deck + "_Effect1]", "button_parameter" + (3 - n));
             } else {
@@ -633,7 +638,7 @@ TraktorX1MK3.lightAll = function() {
                     : engine.getValue(unit.slice(0, -1) + "_Effect" + n + "]", "enabled");
             }
             // An effect with a division blinks at it, dim while off.
-            var pulse = n > 0 && self.mode !== self.MODE_MIXER
+            var pulse = n > 0 && !self.mixer
                 ? NILights.pulse(self.effect(side, n)) : null;
             self.setLed(at.fx[n], pulse === null ? fxOn(lit)
                 : self.FX_DIM + (lit ? (pulse ? 3 : 1) : (pulse ? 1 : 0)));
@@ -650,10 +655,13 @@ TraktorX1MK3.lightAll = function() {
                 + (engine.getValue(deck, self.shift ? "hotcue_page" : "cue_indicator") ? 2 : 0));
             self.setLed(at.rev, on(engine.getValue(deck, self.shift ? "slip_enabled" : "reverseroll")));
         }
-        // The arrows nudge.
-        at.assign.forEach(function(led) { self.setLed(led, self.FX_DIM); });
-        // Loop: green while on, else barely white.
-        self.setLed(at.loopPush, engine.getValue(deck, "loop_enabled") ? self.GREEN + 2 : self.DIM);
+        // The arrows nudge: the deck colour, bright while pressed.
+        at.assign.forEach(function(led, n) {
+            self.setLed(led, color + (self.nudging[side][n] ? 3 : 0));
+        });
+        // Loop: dark until a loop is on, then blinking green with the screen.
+        self.setLed(at.loopPush, engine.getValue(deck, "loop_enabled") && self.ticks % 6 < 4
+            ? self.GREEN + 2 : 0);
         self.setLed(at.play, self.GREEN + (!engine.getValue(deck, "play_indicator") ? 0
             : NILights.onBeat(deck) ? 3 : 2));
         // openDJ's default accent; a script can't read the one chosen.

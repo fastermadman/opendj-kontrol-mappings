@@ -63,8 +63,9 @@ something on that unit. That press or turn still does its job.
 
 ## X1 MK3
 
-MODE steps through **decks A+B** with effects 1+2, **C+D** with effects 3+4, and
-a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
+MODE switches between **decks A+B** with effects 1+2 and **C+D** with effects
+3+4. Double-click MODE for the **mixer** page of the decks shown, and again to
+leave it. SHIFT + MODE stays the controller's own MIDI mode.
 
 | Control | Does | With SHIFT |
 |---|---|---|
@@ -75,7 +76,7 @@ a **mixer** page for A+B. SHIFT + MODE stays the controller's own MIDI mode.
 | Loop | Turn to halve or double, push for loop on/off | Turn to jump, or move an active loop |
 | SYNC held + loop turn | Tempo, in bigger steps with the encoder pushed | |
 | SYNC | Sync on/off | Make this deck the leader |
-| Arrows above the pads | Nudge | Jump by the loop length |
+| Arrows above the pads (deck colour) | Nudge | Jump by the loop length |
 | PLAY | Play/pause | Tap tempo (sets the track's BPM) |
 
 The pads differ between the two layouts. openDJ's bank A holds hot cues 1-8 and
@@ -117,6 +118,7 @@ of openDJ; 0.9.8 does not share them with scripts.
 ### Lights
 
 - Pads take the deck colour, or part colours on bank B (white where the part differs from track to track).
+- The loop encoder's light is off until a loop is on, then blinks green.
 - PLAY pulses on the beat. SYNC blinks when this deck is out of tempo or beat.
 - **Under-lights**, most urgent first: white blink in the last 30 seconds; green
   in a loop; a blink that speeds up from 8 bars before a drop, break or outro,
@@ -134,7 +136,7 @@ Knobs, faders, CUE, EQ/STEMS and the deck switch work as in openDJ. Changed:
 | FX ON | That channel's filter effect: tap to switch, or hold to have it only while held |
 | FILTER | Beat FX, only while held. Held while the Beat FX was already switched on in openDJ, it switches every effect off |
 
-- **Side screens:** progress, the deck's waveform (following openDJ's zoom, at twice the size), then key (with a
+- **Side screens:** progress, the deck's waveform (following openDJ's zoom), then key (with a
   key shift raised beside it), the countdown when one is coming, and time left.
   Turn a knob and its first letter and amount (H 45%) take the countdown's
   place. Cutting a band shrinks it in
