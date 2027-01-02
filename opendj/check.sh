@@ -10,6 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 src="${OPENDJ_CHECK_SOURCE:-${TMPDIR:-/tmp}/opendj-check}"
 commit="$(sed -n 's/^commit=\([0-9a-f]*\).*/\1/p' "$here/build-mk3.sh")"
 for f in "$here"/../mappings/*.js; do node --check "$f"; done
+node --test "$here"/test/*.test.js
 [ -d "$src" ] || git clone https://github.com/openwave-studio/opendj.git "$src"
 cd "$src"
 git cat-file -e "$commit" 2>/dev/null || git fetch origin
