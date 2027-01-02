@@ -567,7 +567,7 @@ index d791f5a1..ab5734ef 100644
 +pub use view::{render, Block, State, Theme, View};
 diff --git a/crates/screens/src/mk3.rs b/crates/screens/src/mk3.rs
 new file mode 100644
-index 00000000..50c09ec3
+index 00000000..e0f17d87
 --- /dev/null
 +++ b/crates/screens/src/mk3.rs
 @@ -0,0 +1,454 @@
@@ -761,8 +761,8 @@ index 00000000..50c09ec3
 +            centred(f, "No track", (x + 120) as f64, 136.0, 18.0, DIM, 220.0);
 +            continue;
 +        }
-+        f.text(&d.title, (x + 28) as f64, 17.0, 15.0, WHITE, 206.0);
-+        f.text(&d.artist, (x + 28) as f64, 33.0, 13.0, DIM, 206.0);
++        f.text(&d.artist, (x + 28) as f64, 17.0, 15.0, WHITE, 206.0);
++        f.text(&d.title, (x + 28) as f64, 33.0, 13.0, DIM, 206.0);
 +        let (cx, cy, r) = ((x + 120) as f64, 128.0, 88.0);
 +        match &d.cover {
 +            Some(cover) => f.image(cover, cx as i64 - 88, cy as i64 - 88, 176, 176),
