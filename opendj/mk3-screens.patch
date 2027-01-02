@@ -43,7 +43,7 @@ index 1ff188bd..d3fb91ef 100644
          w.smart = set;
          w.smart_for = want;
 diff --git a/crates/app/src/deck_display.rs b/crates/app/src/deck_display.rs
-index add73755..f0135624 100644
+index add73755..ceafd07d 100644
 --- a/crates/app/src/deck_display.rs
 +++ b/crates/app/src/deck_display.rs
 @@ -535,6 +535,8 @@ pub(crate) struct Gpu {
@@ -55,7 +55,25 @@ index add73755..f0135624 100644
      /// The 2-Deck phrase bars as last shown, per deck.
      pub(crate) phrase_blocks: [Vec<PhraseBlock>; 2],
  }
-@@ -1059,8 +1061,28 @@ impl Gpu {
+@@ -673,6 +675,7 @@ impl Gpu {
+         let mut changed = !self.images_set;
+         self.moving = false;
+         let four = crate::shows_four_decks(app.get_layout());
++        opendj_controllers::waves::set_four_decks(four);
+         let views = app.global::<MacroLanes>().get_view();
+         let looks = app.global::<MacroLanes>().get_look();
+         let octaves = app.global::<MacroLanes>().get_octaves();
+@@ -896,6 +899,9 @@ impl Gpu {
+             }
+             // Decks 3 and 4 show only in 4-Deck.
+             if d >= 2 && !four {
++                // No old picture left for a controller's screen.
++                opendj_controllers::waves::set_mirror(d, 0, None);
++                opendj_controllers::waves::set_mirror(d, 1, None);
+                 continue;
+             }
+             // An instrument deck's notes, for its Notes view.
+@@ -1059,8 +1065,28 @@ impl Gpu {
                      &mut encoder,
                  );
              }
@@ -151,10 +169,10 @@ index 2d86ce2d..94a8253d 100644
                      });
 diff --git a/crates/app/src/mk3_mirror.rs b/crates/app/src/mk3_mirror.rs
 new file mode 100644
-index 00000000..de010d1f
+index 00000000..efdc9747
 --- /dev/null
 +++ b/crates/app/src/mk3_mirror.rs
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +//! openDJ's own deck waveforms, drawn again at the size of a controller's
 +//! screen and read back for it, so they follow the zoom, Full or Half,
 +//! needle, colors and markers picked in openDJ.
@@ -165,6 +183,7 @@ index 00000000..de010d1f
 +
 +use opendj_controllers::waves;
 +use opendj_waveform::{Frame, GpuTrack, Mode, Samples, WaveformRenderer, WaveformView};
++use slint::wgpu_30::wgpu;
 +
 +use crate::wave_look;
 +
@@ -317,12 +336,15 @@ index 00000000..de010d1f
 +    }
 +}
 diff --git a/crates/controllers/src/display.rs b/crates/controllers/src/display.rs
-index 264890b8..5cc3eaa5 100644
+index 264890b8..196aa29a 100644
 --- a/crates/controllers/src/display.rs
 +++ b/crates/controllers/src/display.rs
-@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
+@@ -5,9 +5,9 @@
+ use std::sync::{Arc, Condvar, Mutex};
+ use std::time::{Duration, Instant};
  
- use opendj_control::ControlRegistry;
+-use opendj_control::ControlRegistry;
++use opendj_control::{Behavior, ControlRegistry};
  use opendj_mapping::device::Via;
 -use opendj_screens::view::{Deck, Knob, State};
 +use opendj_screens::view::{Block, Deck, Knob, State};
@@ -356,29 +378,85 @@ index 264890b8..5cc3eaa5 100644
          }
      }
  
-@@ -192,6 +197,21 @@ impl Screen {
+@@ -156,9 +161,9 @@ impl Screen {
+         }
+         self.due = now + Duration::from_secs_f64(1.0 / self.def.fps);
+         let frame = if shown {
+-            let state = self.state(registry);
++            let (view, state) = self.mk3_state(registry);
+             render(
+-                self.def.view,
++                view,
+                 &state,
+                 self.def.width,
+                 self.def.height,
+@@ -186,12 +191,65 @@ impl Screen {
+         self.last = Some(frame);
+     }
+ 
++    /// What to draw now: the Maschine's screens follow the layout picked
++    /// with its Arranger button, "[Skin],mk3_layout": 0 jogs left and
++    /// waveforms right; 1 two waveforms a screen and 2 two jogs a screen,
++    /// A and C left, B and D right.
++    fn mk3_state(&mut self, registry: &ControlRegistry) -> (View, State) {
++        let own = self.def.view;
++        if !matches!(own, View::Mk3Jogs | View::Mk3Decks) {
++            return (own, self.state(registry));
++        }
++        let control = registry.create("[Skin]", "mk3_layout", 0.0, 0.0, 2.0, Behavior::Free);
++        // openDJ switching to or from 4 decks picks the layout once.
++        if let Some(four) = crate::waves::four_decks() {
++            let seen = registry.create("[Skin]", "mk3_four", 0.0, 0.0, 2.0, Behavior::Free);
++            let now = 1.0 + f64::from(u8::from(four));
++            if seen.get() != now {
++                if four || seen.get() != 0.0 {
++                    control.set(f64::from(u8::from(four)));
++                }
++                seen.set(now);
++            }
++        }
++        let layout = control.get().round() as u8;
++        let view = match layout {
++            1 => View::Mk3Decks,
++            2 => View::Mk3Jogs,
++            _ => own,
++        };
++        let numbers: &[u8] = match (layout, own) {
++            (1 | 2, View::Mk3Jogs) => &[1, 3],
++            (1 | 2, _) => &[2, 4],
++            _ => &[1, 2, 3, 4],
++        };
++        let mut state = State {
++            decks: numbers.iter().map(|&n| self.deck(registry, n)).collect(),
++            ..State::default()
++        };
++        let kind = usize::from(view == View::Mk3Jogs);
++        for deck in &mut state.decks {
++            // A stopped deck's picture stays good; a playing one's is old
++            // when openDJ has stopped drawing (hidden window).
++            deck.picture = crate::waves::mirror(usize::from(deck.number - 1), kind)
++                .filter(|(age, _)| !deck.playing || *age < 0.5)
++                .map(|(_, p)| Frame {
++                    width: p.0 as usize,
++                    height: p.1 as usize,
++                    pixels: p.2.clone(),
++                });
++        }
++        (view, state)
++    }
++
+     /// What the view shows now.
+     fn state(&mut self, registry: &ControlRegistry) -> State {
+         let n = self.def.deck;
          let mut state = State::default();
          match self.def.view {
              View::Deck | View::Jog | View::Waveform => state.deck = self.deck(registry, n),
-+            View::Mk3Jogs | View::Mk3Decks => {
-+                state.decks = (1..=4).map(|n| self.deck(registry, n)).collect();
-+                let kind = usize::from(self.def.view == View::Mk3Jogs);
-+                for (i, deck) in state.decks.iter_mut().enumerate() {
-+                    // A stopped deck's picture stays good; a playing one's
-+                    // is old when openDJ has stopped drawing (hidden window).
-+                    deck.picture = crate::waves::mirror(i, kind)
-+                        .filter(|(age, _)| !deck.playing || *age < 0.5)
-+                        .map(|(_, p)| Frame {
-+                            width: p.0 as usize,
-+                            height: p.1 as usize,
-+                            pixels: p.2.clone(),
-+                        });
-+                }
-+            }
++            // Built by `mk3_state`.
++            View::Mk3Jogs | View::Mk3Decks => {}
              View::Fx => {
                  let unit = format!("[EffectRack1_EffectUnit{n}]");
                  state.heading = format!("FX {n}");
-@@ -251,14 +271,18 @@ impl Screen {
+@@ -251,14 +309,18 @@ impl Screen {
          let duration = get(registry, &g, "duration");
          let title = crate::texts::text(&g, "title");
          let loaded = get(registry, &g, "track_loaded") > 0.0;
@@ -405,7 +483,7 @@ index 264890b8..5cc3eaa5 100644
          }
          let cues = (1..=16)
              .filter(|k| get(registry, &g, &format!("hotcue_{k}_enabled")) > 0.0)
-@@ -275,19 +299,47 @@ impl Screen {
+@@ -275,19 +337,47 @@ impl Screen {
                  })
              })
              .collect();
@@ -456,7 +534,7 @@ index 264890b8..5cc3eaa5 100644
              cues,
          }
      }
-@@ -296,6 +348,9 @@ impl Screen {
+@@ -296,6 +386,9 @@ impl Screen {
  /// Waveform slices a second the deck views keep.
  const WAVE_RATE: f64 = 20.0;
  
@@ -467,10 +545,10 @@ index 264890b8..5cc3eaa5 100644
  fn slices(group: &str) -> Vec<[u8; 4]> {
      crate::waves::for_group(group, WAVE_RATE)
 diff --git a/crates/controllers/src/waves.rs b/crates/controllers/src/waves.rs
-index cccdfa8b..c7bf673f 100644
+index cccdfa8b..fdf8564f 100644
 --- a/crates/controllers/src/waves.rs
 +++ b/crates/controllers/src/waves.rs
-@@ -50,6 +50,64 @@ pub fn set_cover_source(source: Option<CoverSource>) {
+@@ -50,6 +50,79 @@ pub fn set_cover_source(source: Option<CoverSource>) {
      *COVER_SOURCE.write().unwrap() = source;
  }
  
@@ -532,6 +610,21 @@ index cccdfa8b..c7bf673f 100644
 +        .map(|(at, p)| (at.elapsed().as_secs_f64(), p.clone()))
 +}
 +
++/// Whether openDJ shows a 4-deck layout: 0 not known, 1 no, 2 yes.
++static FOUR_DECKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++
++/// Tells the screens which layout openDJ shows.
++pub fn set_four_decks(four: bool) {
++    FOUR_DECKS.store(1 + u8::from(four), std::sync::atomic::Ordering::Relaxed);
++}
++
++pub(crate) fn four_decks() -> Option<bool> {
++    match FOUR_DECKS.load(std::sync::atomic::Ordering::Relaxed) {
++        0 => None,
++        n => Some(n == 2),
++    }
++}
++
  /// The deck number (from 1) of `group` ("[Channel2]"), if it is a deck.
  fn deck_of(group: &str) -> Option<usize> {
      group
@@ -567,10 +660,10 @@ index d791f5a1..ab5734ef 100644
 +pub use view::{render, Block, State, Theme, View};
 diff --git a/crates/screens/src/mk3.rs b/crates/screens/src/mk3.rs
 new file mode 100644
-index 00000000..e0f17d87
+index 00000000..aee5bca6
 --- /dev/null
 +++ b/crates/screens/src/mk3.rs
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,458 @@
 +//! Two 480 x 272 views for the Maschine MK3: `mk3-jogs` (cover with a jog
 +//! ring, overview and phrase blocks per deck) and `mk3-decks` (the playing
 +//! decks stacked, with scrolling waveforms).
@@ -604,6 +697,10 @@ index 00000000..e0f17d87
 +/// The decks shown: those playing, filled up to two with loaded decks and
 +/// then decks 1 and 2, listed A, C, B, D from the top.
 +fn chosen(decks: &[Deck]) -> Vec<&Deck> {
++    // A screen given its own two decks shows exactly those.
++    if decks.len() <= 2 {
++        return decks.iter().collect();
++    }
 +    let mut shown: Vec<u8> = decks.iter().filter(|d| d.playing).map(|d| d.number).collect();
 +    let spare = decks
 +        .iter()
@@ -886,15 +983,16 @@ index 00000000..e0f17d87
 +    f.fill(head - 1, y, 2, h, WHITE);
 +}
 +
-+/// "Title · Artist" on a plate at the waveform's lower right.
++/// "Artist · Title" on a plate along the waveform's foot, right of the play line.
 +fn name(f: &mut Frame, d: &Deck, bottom: i64) {
 +    if !d.loaded {
 +        return;
 +    }
 +    let text = format!("{} · {}", d.artist, d.title);
-+    let w = width(f, &text, 13.0).min(300.0);
-+    f.fill(470 - w as i64, bottom - 18, w as i64 + 10, 18, BLACK);
-+    f.text(&text, 475.0 - w, (bottom - 5) as f64, 13.0, WHITE, 300.0);
++    // Past the play line, whether openDJ's needle is centred or to the left.
++    let w = width(f, &text, 13.0).min(224.0);
++    f.fill(246, bottom - 18, w as i64 + 10, 18, BLACK);
++    f.text(&text, 251.0, (bottom - 5) as f64, 13.0, WHITE, 224.0);
 +}
 +
 +/// The thin progress line on a deck's outer edge.
@@ -940,8 +1038,7 @@ index 00000000..e0f17d87
 +    let x = if side > 0 { 102.0 } else { 8.0 };
 +    let text = format!("{} · {}", d.artist, d.title);
 +    let ty = at(43, 20);
-+    let tw = width(f, &text, 17.0).min(472.0 - x);
-+    f.text(&text, 472.0 - tw, (ty + 15) as f64, 17.0, WHITE, 472.0 - x);
++    f.text(&text, x, (ty + 15) as f64, 17.0, WHITE, 472.0 - x);
 +    let wy = at(63, 72);
 +    wave(f, d, wy, 72);
 +    if let Some(cover) = &d.cover {

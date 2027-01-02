@@ -1,0 +1,31 @@
+name: Check openDJ patches
+
+on:
+  push:
+    paths: ["opendj/**", "mappings/**", ".github/workflows/check.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Linux only: no macOS runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make room and add swap (the app's interface needs much memory)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          sudo fallocate -l 16G /mnt/check-swap
+          sudo chmod 600 /mnt/check-swap
+          sudo mkswap /mnt/check-swap
+          sudo swapon /mnt/check-swap
+      - name: Libraries openDJ needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libpipewire-0.3-dev libspa-0.2-dev libasound2-dev \
+            libclang-dev libudev-dev libdbus-1-dev libusb-1.0-0-dev libfontconfig1-dev cmake
+      - run: sh opendj/check.sh

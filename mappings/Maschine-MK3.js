@@ -39,7 +39,7 @@ MaschineMK3.CH = "[Channel4]";
 // [byte of report 0x01, bit].
 MaschineMK3.B = {
     SHIFT: [1, 0x40], ERASE: [6, 0x04], PLAY: [6, 0x20], REC: [6, 0x40], STOP: [6, 0x80],
-    SAMPLING: [7, 0x08],
+    SAMPLING: [7, 0x08], ARRANGER: [8, 0x02],
     A: [2, 0x01], B: [2, 0x02], C: [2, 0x04], D: [2, 0x08],
     E: [2, 0x10], F: [2, 0x20], G: [2, 0x40], H: [2, 0x80],
 };
@@ -97,7 +97,11 @@ MaschineMK3.onButtons = function(data) {
 };
 
 MaschineMK3.press = function(name) {
-    if (name === "H") {
+    if (name === "ARRANGER") {
+        // The screen layouts (a patched openDJ; see mk3-screens.patch).
+        engine.setValue("[Skin]", "mk3_layout",
+            (Math.round(engine.getValue("[Skin]", "mk3_layout")) + 1) % 3);
+    } else if (name === "H") {
         this.pickLooper();
     } else if (name.length === 1) {
         this.mode = null;

@@ -364,3 +364,25 @@ index 6c156209..9b1958c8 100644
      const RATE: f64 = 48_000.0;
  
      fn samplers() -> (Arc<ControlRegistry>, Samplers, SamplerInput) {
+diff --git a/crates/app/Cargo.toml b/crates/app/Cargo.toml
+index 193ea8eb..68fc7f2e 100644
+--- a/crates/app/Cargo.toml
++++ b/crates/app/Cargo.toml
+@@ -39,6 +39,8 @@ opendj-osc = { path = "../osc" }
+ opendj-mcp = { path = "../mcp" }
+ # Bonjour: tablets find the OSC port on the network.
+ md5 = "0.8"
++# The sampler writes what it records as a WAV.
++hound = "3"
+ mdns-sd = "0.21"
+ opendj-waveform = { path = "../waveform" }
+ # The built-in skin (ui/*.slint), compiled in a crate of its own.
+@@ -99,8 +101,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
+ # Puts the icon and version into openDJ.exe, for Explorer and the taskbar.
+ winresource = { version = "0.1", default-features = false }
+ 
+-[dev-dependencies]
+-hound = "3"
+ 
+ [features]
+ default = ["usage-stats"]
