@@ -382,7 +382,7 @@ index 00000000..9e916215
 +    }
 +}
 diff --git a/crates/controllers/src/display.rs b/crates/controllers/src/display.rs
-index 264890b8..c237695b 100644
+index 264890b8..a8d62276 100644
 --- a/crates/controllers/src/display.rs
 +++ b/crates/controllers/src/display.rs
 @@ -5,9 +5,9 @@
@@ -424,19 +424,31 @@ index 264890b8..c237695b 100644
          }
      }
  
-@@ -156,9 +161,9 @@ impl Screen {
+@@ -156,42 +161,114 @@ impl Screen {
          }
          self.due = now + Duration::from_secs_f64(1.0 / self.def.fps);
          let frame = if shown {
 -            let state = self.state(registry);
-+            let (view, state) = self.mk3_state(registry);
-             render(
+-            render(
 -                self.def.view,
++            let began = Instant::now();
++            let (view, state) = self.mk3_state(registry);
++            // The jogs turn slowly: leave the link to the waveforms.
++            if view == View::Mk3Jogs {
++                self.due = now + Duration::from_secs_f64(1.0 / self.def.fps.min(15.0));
++            }
++            let frame = render(
 +                view,
                  &state,
                  self.def.width,
                  self.def.height,
-@@ -167,6 +172,18 @@ impl Screen {
+                 &Theme::default(),
+-            )
++            );
++            if matches!(view, View::Mk3Jogs | View::Mk3Decks) {
++                crate::waves::note_drawn(began.elapsed().as_secs_f64());
++            }
++            frame
          } else {
              Frame::new(self.def.width, self.def.height, [0, 0, 0])
          };
@@ -455,7 +467,25 @@ index 264890b8..c237695b 100644
          let Some(changed) = frame.changed_since(self.last.as_ref()) else {
              return;
          };
-@@ -186,12 +203,64 @@ impl Screen {
+-        let message = self
+-            .def
+-            .format
+-            .encode(&frame, self.def.format.area(&frame, changed));
++        let format = &self.def.format;
++        let whole = || format.encode(&frame, format.area(&frame, changed));
+         match &mut self.sink {
+             Sink::Hid { report, chunk } => {
+-                for r in encode::reports(&message, *report, *chunk) {
++                for r in encode::reports(&whole(), *report, *chunk) {
+                     reports.push((*report, r[1..].to_vec()));
+                 }
+             }
+-            Sink::Usb(u) => u.send(message),
+-            Sink::Recorded(v) => v.push(message),
++            // Packed by the writer, which knows what the screen shows.
++            Sink::Usb(u) => u.send(frame.clone(), format.clone()),
++            Sink::Recorded(v) => v.push(whole()),
+         }
          self.last = Some(frame);
      }
  
@@ -520,7 +550,7 @@ index 264890b8..c237695b 100644
              View::Fx => {
                  let unit = format!("[EffectRack1_EffectUnit{n}]");
                  state.heading = format!("FX {n}");
-@@ -251,14 +320,24 @@ impl Screen {
+@@ -251,14 +328,24 @@ impl Screen {
          let duration = get(registry, &g, "duration");
          let title = crate::texts::text(&g, "title");
          let loaded = get(registry, &g, "track_loaded") > 0.0;
@@ -553,7 +583,7 @@ index 264890b8..c237695b 100644
          }
          let cues = (1..=16)
              .filter(|k| get(registry, &g, &format!("hotcue_{k}_enabled")) > 0.0)
-@@ -275,19 +354,47 @@ impl Screen {
+@@ -275,19 +362,47 @@ impl Screen {
                  })
              })
              .collect();
@@ -604,7 +634,7 @@ index 264890b8..c237695b 100644
              cues,
          }
      }
-@@ -296,6 +403,9 @@ impl Screen {
+@@ -296,6 +411,9 @@ impl Screen {
  /// Waveform slices a second the deck views keep.
  const WAVE_RATE: f64 = 20.0;
  
@@ -614,23 +644,174 @@ index 264890b8..c237695b 100644
  /// The deck's waveform, four bands a slice.
  fn slices(group: &str) -> Vec<[u8; 4]> {
      crate::waves::for_group(group, WAVE_RATE)
-@@ -452,7 +562,13 @@ fn usb_thread(ids: Option<String>, interface: u8, endpoint: u8, slot: Shared) {
-         for message in messages {
-             let Some(h) = &handle else { break };
+@@ -335,8 +453,9 @@ pub(crate) struct UsbSender {
+ 
+ #[derive(Default)]
+ struct Slot {
+-    /// The newest frame of each screen on the endpoint, by index.
+-    frames: Vec<Option<Vec<u8>>>,
++    /// The newest frame of each screen on the endpoint, by index, and since
++    /// when one has been waiting.
++    frames: Vec<Option<(Frame, Format, Instant)>>,
+     /// Screens still sending; the thread stops at none.
+     users: usize,
+ }
+@@ -392,9 +511,15 @@ impl UsbSender {
+         Self { slot, index: 0 }
+     }
+ 
+-    fn send(&mut self, message: Vec<u8>) {
++    fn send(&mut self, frame: Frame, format: Format) {
+         let (lock, wake) = &*self.slot;
+-        lock.lock().unwrap().frames[self.index] = Some(message);
++        let mut s = lock.lock().unwrap();
++        // A frame replaced before it went keeps its place in the wait.
++        let since = s.frames[self.index]
++            .as_ref()
++            .map_or_else(Instant::now, |w| w.2);
++        s.frames[self.index] = Some((frame, format, since));
++        drop(s);
+         wake.notify_one();
+     }
+ }
+@@ -424,8 +549,11 @@ fn usb_thread(ids: Option<String>, interface: u8, endpoint: u8, slot: Shared) {
+     };
+     let mut handle: Option<rusb::DeviceHandle<rusb::GlobalContext>> = None;
+     let mut tried = Instant::now() - Duration::from_secs(10);
++    // What each screen shows, to send only what differs.
++    let mut shown: Vec<Option<Frame>> = Vec::new();
++    let mut tally = Tally::default();
+     loop {
+-        let messages: Vec<Vec<u8>> = {
++        let frames: Vec<(usize, (Frame, Format, Instant))> = {
+             let (lock, wake) = &*slot;
+             let mut s = lock.lock().unwrap();
+             while s.frames.iter().all(Option::is_none) && s.users > 0 {
+@@ -434,7 +562,12 @@ fn usb_thread(ids: Option<String>, interface: u8, endpoint: u8, slot: Shared) {
+             if s.users == 0 {
+                 return;
+             }
+-            s.frames.iter_mut().filter_map(Option::take).collect()
++            shown.resize(s.frames.len(), None);
++            s.frames
++                .iter_mut()
++                .enumerate()
++                .filter_map(|(i, f)| f.take().map(|f| (i, f)))
++                .collect()
+         };
+         if handle.is_none() && tried.elapsed() > Duration::from_secs(2) {
+             tried = Instant::now();
+@@ -449,16 +582,105 @@ fn usb_thread(ids: Option<String>, interface: u8, endpoint: u8, slot: Shared) {
+                 }
+             });
+         }
+-        for message in messages {
+-            let Some(h) = &handle else { break };
++        for (i, (frame, format, since)) in frames {
++            let Some(h) = &handle else {
++                shown[i] = None;
++                continue;
++            };
              let out = endpoint & 0x7F;
 -            if let Err(e) = h.write_bulk(out, &message, Duration::from_millis(500)) {
 +            let began = Instant::now();
-+            let written = h.write_bulk(out, &message, Duration::from_millis(500));
-+            // Only the large screens' writes say anything about their delay.
-+            if message.len() > 100_000 {
-+                crate::waves::note_written(began.elapsed().as_secs_f64());
++            let (mut bytes, mut parts, mut failed) = (0, 0, None);
++            for area in format.areas(&frame, shown[i].as_ref()) {
++                let message = format.encode(&frame, area);
++                bytes += message.len();
++                parts += 1;
++                match h.write_bulk(out, &message, Duration::from_millis(500)) {
++                    Ok(n) if n == message.len() => {}
++                    Ok(_) => failed = Some(rusb::Error::Timeout),
++                    Err(e) => failed = Some(e),
++                }
++                if failed.is_some() {
++                    break;
++                }
 +            }
-+            if let Err(e) = written {
++            // Only the large screens say anything about their delay.
++            let large = frame.width * frame.height > 100_000;
++            shown[i] = failed.is_none().then_some(frame);
++            if let Some(e) = failed {
                  eprintln!("controller screen {vendor:04x}:{product:04x}: {e}");
                  if matches!(e, rusb::Error::NoDevice | rusb::Error::Io) {
                      handle = None;
+                 }
++            } else if large && parts > 0 {
++                // From handed over to written, the wait for the other
++                // screen included.
++                crate::waves::note_written(since.elapsed().as_secs_f64());
++                tally.add(i, bytes, parts, began.elapsed(), since.elapsed());
++            }
++        }
++    }
++}
++
++/// What went to the large screens, said every 5 seconds.
++#[cfg(not(any(target_os = "ios", target_os = "android")))]
++struct Tally {
++    since: Instant,
++    /// Per screen: frames, bytes, parts, time writing, time from handed over.
++    screens: Vec<(u32, usize, u32, Duration, Duration)>,
++}
++
++#[cfg(not(any(target_os = "ios", target_os = "android")))]
++impl Default for Tally {
++    fn default() -> Self {
++        Self {
++            since: Instant::now(),
++            screens: Vec::new(),
++        }
++    }
++}
++
++#[cfg(not(any(target_os = "ios", target_os = "android")))]
++impl Tally {
++    fn add(&mut self, i: usize, bytes: usize, parts: u32, writing: Duration, late: Duration) {
++        if self.screens.len() <= i {
++            self.screens.resize(i + 1, Default::default());
++        }
++        let s = &mut self.screens[i];
++        s.0 += 1;
++        s.1 += bytes;
++        s.2 += parts;
++        s.3 += writing;
++        s.4 += late;
++        let seconds = self.since.elapsed().as_secs_f64();
++        if seconds < 5.0 {
++            return;
++        }
++        let mut line = String::from("MK3 perf:");
++        let (mut all, mut busy) = (0, 0.0);
++        for (i, &(n, bytes, parts, writing, late)) in self.screens.iter().enumerate() {
++            if n == 0 {
++                continue;
+             }
++            all += bytes;
++            busy += writing.as_secs_f64();
++            let per = |d: Duration| d.as_secs_f64() * 1000.0 / f64::from(n);
++            line += &format!(
++                " screen {i}: {:.0} fps, {:.0} KB, {:.1} parts, write {:.1} ms, late {:.1} ms |",
++                f64::from(n) / seconds,
++                bytes as f64 / f64::from(n) / 1000.0,
++                f64::from(parts) / f64::from(n),
++                per(writing),
++                per(late),
++            );
+         }
++        eprintln!(
++            "{line} link {:.1} MB/s, busy {:.0}% | draw {:.1} ms",
++            all as f64 / busy.max(1e-9) / 1e6,
++            busy / seconds * 100.0,
++            crate::waves::drawn_seconds() * 1000.0,
++        );
++        self.since = Instant::now();
++        self.screens.clear();
+     }
+ }
+ 
 diff --git a/crates/controllers/src/waves.rs b/crates/controllers/src/waves.rs
-index cccdfa8b..1297b622 100644
+index cccdfa8b..576cea3c 100644
 --- a/crates/controllers/src/waves.rs
 +++ b/crates/controllers/src/waves.rs
 @@ -8,6 +8,8 @@
@@ -642,7 +823,7 @@ index cccdfa8b..1297b622 100644
  use std::sync::{Arc, RwLock};
  
  /// One slice of a deck's waveform: the peak of the low, mid and high bands
-@@ -50,6 +52,146 @@ pub fn set_cover_source(source: Option<CoverSource>) {
+@@ -50,6 +52,156 @@ pub fn set_cover_source(source: Option<CoverSource>) {
      *COVER_SOURCE.write().unwrap() = source;
  }
  
@@ -685,6 +866,16 @@ index cccdfa8b..1297b622 100644
 +/// drawn to composed for a screen, and one USB write.
 +static WAITED: AtomicU64 = AtomicU64::new(40_000);
 +static WRITTEN: AtomicU64 = AtomicU64::new(10_000);
++/// Drawing one large screen, for the timing line.
++static DRAWING: AtomicU64 = AtomicU64::new(0);
++
++pub(crate) fn note_drawn(seconds: f64) {
++    smooth(&DRAWING, seconds);
++}
++
++pub(crate) fn drawn_seconds() -> f64 {
++    DRAWING.load(Ordering::Relaxed) as f64 / 1e6
++}
 +/// The screen's own refresh, which nothing here can measure.
 +const PANEL: f64 = 0.015;
 +
@@ -789,6 +980,19 @@ index cccdfa8b..1297b622 100644
  /// The deck number (from 1) of `group` ("[Channel2]"), if it is a deck.
  fn deck_of(group: &str) -> Option<usize> {
      group
+diff --git a/crates/mapping/src/device.rs b/crates/mapping/src/device.rs
+index acc11eb3..34fb0d18 100644
+--- a/crates/mapping/src/device.rs
++++ b/crates/mapping/src/device.rs
+@@ -289,7 +289,7 @@ impl Control {
+         let header = text("header");
+         let template_ok = |t: &str| {
+             t.split_whitespace().all(|w| {
+-                matches!(w, "{x}" | "{y}" | "{w}" | "{h}")
++                matches!(w, "{x}" | "{y}" | "{w}" | "{h}" | "{rle}")
+                     || (w.len() == 2 && u8::from_str_radix(w, 16).is_ok())
+             })
+         };
 diff --git a/crates/mapping/src/mapping.rs b/crates/mapping/src/mapping.rs
 index 864ab72b..98fc47f4 100644
 --- a/crates/mapping/src/mapping.rs
@@ -804,6 +1008,196 @@ index 864ab72b..98fc47f4 100644
  
  /// A row's `curve` as a power: `log` 0.5, `exp` 2, a number as it is;
  /// `None` when it isn't one.
+diff --git a/crates/screens/src/encode.rs b/crates/screens/src/encode.rs
+index 3e902745..cd46b582 100644
+--- a/crates/screens/src/encode.rs
++++ b/crates/screens/src/encode.rs
+@@ -69,6 +69,9 @@ pub enum Part {
+     Y,
+     W,
+     H,
++    /// Not a byte: the pixels follow as Native Instruments' commands, with
++    /// runs of one colour sent once (Maschine MK3).
++    Rle,
+ }
+ 
+ /// Reads `"84 00 {x} {y} {w} {h}"`; `None` if a piece is neither a hex
+@@ -80,6 +83,7 @@ pub fn template(text: &str) -> Option<Vec<Part>> {
+             "{y}" => Some(Part::Y),
+             "{w}" => Some(Part::W),
+             "{h}" => Some(Part::H),
++            "{rle}" => Some(Part::Rle),
+             hex if hex.len() == 2 => u8::from_str_radix(hex, 16).ok().map(Part::Byte),
+             _ => None,
+         })
+@@ -111,6 +115,52 @@ impl Format {
+         }
+     }
+ 
++    fn runs(&self) -> bool {
++        self.header.contains(&Part::Rle)
++    }
++
++    /// The rectangles to send to a screen that shows `shown` for it to show
++    /// `frame`: none when they are the same.
++    pub fn areas(&self, frame: &Frame, shown: Option<&Frame>) -> Vec<Rect> {
++        let Some(changed) = frame.changed_since(shown) else {
++            return Vec::new();
++        };
++        let (true, true, Some(shown)) = (self.partial, self.runs(), shown) else {
++            return vec![self.area(frame, changed)];
++        };
++        // Bands of changed rows. Each one costs the screen about as much as
++        // WASTE pixels, so near ones go as one.
++        const WASTE: usize = 16_000;
++        let mut out: Vec<Rect> = Vec::new();
++        for y in changed.y..changed.y + changed.h {
++            let row = y * frame.width..(y + 1) * frame.width;
++            let (new, old) = (&frame.pixels[row.clone()], &shown.pixels[row]);
++            let Some(first) = new.iter().zip(old).position(|(a, b)| a != b) else {
++                continue;
++            };
++            let last = new.iter().zip(old).rposition(|(a, b)| a != b).unwrap_or(first);
++            // Whole pixel pairs.
++            let (x0, x1) = (first & !1, ((last + 2) & !1).min(frame.width));
++            let line = Rect {
++                x: x0,
++                y,
++                w: x1 - x0,
++                h: 1,
++            };
++            if let Some(band) = out.last_mut() {
++                let x = band.x.min(x0);
++                let w = (band.x + band.w).max(x1) - x;
++                let h = y + 1 - band.y;
++                if w * h <= band.w * band.h + line.w + WASTE {
++                    (band.x, band.w, band.h) = (x, w, h);
++                    continue;
++                }
++            }
++            out.push(line);
++        }
++        out
++    }
++
+     /// The message sending `area` of `frame`: header, rows, footer.
+     pub fn encode(&self, frame: &Frame, area: Rect) -> Vec<u8> {
+         let mut out = Vec::new();
+@@ -121,9 +171,23 @@ impl Format {
+                 Part::Y => out.extend((area.y as u16).to_be_bytes()),
+                 Part::W => out.extend((area.w as u16).to_be_bytes()),
+                 Part::H => out.extend((area.h as u16).to_be_bytes()),
++                Part::Rle => {}
+             }
+         }
+         let start = out.len();
++        if self.runs() {
++            let mut raw = Vec::with_capacity(area.w * area.h * 2);
++            for y in area.y..(area.y + area.h).min(frame.height) {
++                let row = y * frame.width;
++                self.pixels.row(
++                    &frame.pixels[row + area.x..row + (area.x + area.w).min(frame.width)],
++                    &mut raw,
++                );
++            }
++            pack(&raw, &mut out);
++            out.extend(&self.footer);
++            return out;
++        }
+         for y in area.y..(area.y + area.h).min(frame.height) {
+             let row = y * frame.width;
+             let from = row + area.x.min(frame.width);
+@@ -144,6 +208,34 @@ impl Format {
+     }
+ }
+ 
++/// Pixel pairs (4 bytes each) as commands: `00 n` then n pairs as they are,
++/// `01 n` then one pair shown n times; n in three bytes.
++fn pack(raw: &[u8], out: &mut Vec<u8>) {
++    let (pairs, _) = raw.as_chunks::<4>();
++    let command = |out: &mut Vec<u8>, kind: u8, n: usize| {
++        out.extend((u32::from(kind) << 24 | n as u32).to_be_bytes());
++    };
++    let literal = |out: &mut Vec<u8>, part: &[[u8; 4]]| {
++        if !part.is_empty() {
++            command(out, 0, part.len());
++            out.extend(part.as_flattened());
++        }
++    };
++    let (mut plain, mut at) = (0, 0);
++    while at < pairs.len() {
++        let run = pairs[at..].iter().take_while(|p| **p == pairs[at]).count();
++        // A short run costs more as its own command.
++        if run >= 4 {
++            literal(out, &pairs[plain..at]);
++            command(out, 1, run);
++            out.extend(pairs[at]);
++            plain = at + run;
++        }
++        at += run;
++    }
++    literal(out, &pairs[plain..]);
++}
++
+ /// A message cut into HID output reports of `size` bytes after the
+ /// report's id.
+ pub fn reports(message: &[u8], id: u8, size: usize) -> Vec<Vec<u8>> {
+@@ -199,6 +291,55 @@ mod tests {
+         assert!(template("84 {z}").is_none());
+     }
+ 
++    #[test]
++    fn runs_and_bands_rebuild_the_picture() {
++        let fmt = Format {
++            pixels: Pixels::Rgb565Be,
++            header: template("{x} {y} {w} {h} {rle}").unwrap(),
++            footer: Vec::new(),
++            line_bytes: None,
++            xor: Vec::new(),
++            partial: true,
++        };
++        let old = Frame::new(480, 272, [0; 3]);
++        let mut new = old.clone();
++        new.fill(3, 2, 5, 4, [255, 0, 0]);
++        for x in 0..480 {
++            new.fill(x, 200, 1, 30, [(x % 251) as u8, 255, 0]);
++        }
++        let areas = fmt.areas(&new, Some(&old));
++        assert_eq!(areas.len(), 2, "{areas:?}");
++        // What a screen does with the messages, on 16-bit pixels.
++        let packed = |f: &Frame| {
++            let mut v = Vec::new();
++            Pixels::Rgb565Be.row(&f.pixels, &mut v);
++            v
++        };
++        let mut screen = packed(&old);
++        for a in areas {
++            let m = fmt.encode(&new, a);
++            let (mut at, mut px) = (8, Vec::new());
++            while at < m.len() {
++                let n = u32::from_be_bytes([0, m[at + 1], m[at + 2], m[at + 3]]) as usize;
++                if m[at] == 0 {
++                    px.extend(&m[at + 4..at + 4 + n * 4]);
++                    at += 4 + n * 4;
++                } else {
++                    px.extend(m[at + 4..at + 8].repeat(n));
++                    at += 8;
++                }
++            }
++            assert_eq!(px.len(), a.w * a.h * 2);
++            for (k, row) in px.chunks(a.w * 2).enumerate() {
++                let to = ((a.y + k) * 480 + a.x) * 2;
++                screen[to..to + row.len()].copy_from_slice(row);
++            }
++        }
++        assert!(screen == packed(&new));
++        assert!(fmt.areas(&new, Some(&new)).is_empty());
++        assert_eq!(fmt.areas(&new, None), [new.whole()]);
++    }
++
+     #[test]
+     fn whole_frames_padded_and_masked_like_push_2() {
+         let f = Frame::new(2, 2, [0, 0, 0]);
 diff --git a/crates/screens/src/lib.rs b/crates/screens/src/lib.rs
 index d791f5a1..ab5734ef 100644
 --- a/crates/screens/src/lib.rs

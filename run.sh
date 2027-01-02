@@ -41,8 +41,9 @@ cp "$here/Traktor-Kontrol-X1-MK2.js" "$here/Traktor Kontrol X1 MK2.opendj-mappin
 cp "$here/Maschine MK3.opendj-mapping" "$here/Maschine MK3.opendj-device" "$out/"
 cp "$here/Maschine-MK3.js" "$out/"
 if [ -n "${OPENDJ_BIN:-}" ]; then
-  # The new look replaces the test mapping; only this build knows its views.
-  cp "$here/../opendj/Maschine MK3.opendj-mapping" "$out/"
+  # The new look replaces the test mapping; only this build knows its views,
+  # and how to send only what changed on its screens.
+  cp "$here/../opendj/Maschine MK3.opendj-mapping" "$here/../opendj/Maschine MK3.opendj-device" "$out/"
   OPENDJ_CONTROLLERS="$out" exec "$OPENDJ_BIN"
 fi
 open -n --env "OPENDJ_CONTROLLERS=$out" "$app"
