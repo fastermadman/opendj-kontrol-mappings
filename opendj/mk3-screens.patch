@@ -1,5 +1,5 @@
 diff --git a/crates/app/src/browser/smart_cues.rs b/crates/app/src/browser/smart_cues.rs
-index 1ff188bd..872506cf 100644
+index 1ff188bd..d3fb91ef 100644
 --- a/crates/app/src/browser/smart_cues.rs
 +++ b/crates/app/src/browser/smart_cues.rs
 @@ -44,9 +44,15 @@ pub fn placing() -> Placing {
@@ -28,11 +28,75 @@ index 1ff188bd..872506cf 100644
  }
  
  /// The Smart cues for a track with cues `own`, phrases `found`, placed as
+@@ -188,6 +194,13 @@ impl Browser {
+         for c in &set {
+             self.set_pad(deck, c);
+         }
++        // A controller setup that asks for Smart Cues also wants their bank
++        // on the pads as the track loads.
++        if !set.is_empty() && std::env::var_os("OPENDJ_SMART_CUES").is_some() {
++            if let Some(how) = want {
++                self.cues.decks[deck].bank.set(how.bank as f64);
++            }
++        }
+         let w = &mut self.watch[deck];
+         w.smart = set;
+         w.smart_for = want;
+diff --git a/crates/app/src/deck_display.rs b/crates/app/src/deck_display.rs
+index add73755..f0135624 100644
+--- a/crates/app/src/deck_display.rs
++++ b/crates/app/src/deck_display.rs
+@@ -535,6 +535,8 @@ pub(crate) struct Gpu {
+     /// Whether a deck was moving in the last frame drawn.
+     pub(crate) moving: bool,
+     pub(crate) images_set: bool,
++    /// The waveforms drawn again for a controller's screens.
++    pub(crate) mirror: crate::mk3_mirror::Mirror,
+     /// The 2-Deck phrase bars as last shown, per deck.
+     pub(crate) phrase_blocks: [Vec<PhraseBlock>; 2],
+ }
+@@ -1059,8 +1061,28 @@ impl Gpu {
+                     &mut encoder,
+                 );
+             }
++            let h = &decks.0[d];
++            let samples = self.samples[d].clone();
++            self.mirror.draw(
++                &self.device,
++                &self.queue,
++                &self.renderer,
++                crate::mk3_mirror::Source {
++                    deck: d,
++                    track: gpu_track.as_ref(),
++                    samples: samples.map(|s| s as Arc<dyn opendj_waveform::Samples>),
++                    eq: wave_look::eq_gains(
++                        h.eq.each_ref().map(|c| c.get()),
++                        h.eq_kill.each_ref().map(|c| c.get_bool()),
++                        h.external_mixer.get_bool(),
++                    ),
++                    frames: [scrolling_frame.as_ref(), overview_frame.as_ref()],
++                },
++                &mut encoder,
++            );
+         }
+         self.queue.submit(Some(encoder.finish()));
++        self.moving |= self.mirror.collect(&self.device);
+         if changed {
+             let img = |v: &WaveformView| {
+                 slint::Image::try_from(v.texture()).expect("import waveform texture")
 diff --git a/crates/app/src/main.rs b/crates/app/src/main.rs
-index 2d86ce2d..31886798 100644
+index 2d86ce2d..94a8253d 100644
 --- a/crates/app/src/main.rs
 +++ b/crates/app/src/main.rs
-@@ -1416,6 +1416,44 @@ fn run(graphics: Rc<graphics::Choice>) -> Result<(), Box<dyn std::error::Error>>
+@@ -59,6 +59,7 @@ mod cover_scan;
+ mod coverart;
+ mod deck_display;
+ mod deck_memory;
++mod mk3_mirror;
+ mod diagnostics;
+ mod dupe_scan;
+ mod edition;
+@@ -1416,6 +1417,44 @@ fn run(graphics: Rc<graphics::Choice>) -> Result<(), Box<dyn std::error::Error>>
                  })
              },
          )));
@@ -77,8 +141,183 @@ index 2d86ce2d..31886798 100644
          // And their cover art, as a small JPEG.
          let loaded = engine.loaded_tracks();
          opendj_controllers::waves::set_cover_source(Some(std::sync::Arc::new(
+@@ -2075,6 +2114,7 @@ fn run(graphics: Rc<graphics::Choice>) -> Result<(), Box<dyn std::error::Error>>
+                         live_tracks: Default::default(),
+                         moving: false,
+                         images_set: false,
++                        mirror: Default::default(),
+                         phrase_blocks: Default::default(),
+                         look: 0,
+                     });
+diff --git a/crates/app/src/mk3_mirror.rs b/crates/app/src/mk3_mirror.rs
+new file mode 100644
+index 00000000..de010d1f
+--- /dev/null
++++ b/crates/app/src/mk3_mirror.rs
+@@ -0,0 +1,161 @@
++//! openDJ's own deck waveforms, drawn again at the size of a controller's
++//! screen and read back for it, so they follow the zoom, Full or Half,
++//! needle, colors and markers picked in openDJ.
++
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::Arc;
++use std::time::{Duration, Instant};
++
++use opendj_controllers::waves;
++use opendj_waveform::{Frame, GpuTrack, Mode, Samples, WaveformRenderer, WaveformView};
++
++use crate::wave_look;
++
++/// The large waveform and the overview, in the screens' pixels.
++const SIZES: [(Mode, u32, u32); 2] = [(Mode::Scrolling, 480, 72), (Mode::Overview, 228, 26)];
++/// How often a picture is read back.
++const EVERY: Duration = Duration::from_millis(50);
++
++struct Picture {
++    view: WaveformView,
++    buffer: wgpu::Buffer,
++    /// Bytes a row in the buffer, which the GPU wants in steps of 256.
++    stride: u32,
++    /// Set while a copy is on its way, and then once it can be read.
++    mapped: Option<Arc<AtomicBool>>,
++    copied: bool,
++    due: Instant,
++}
++
++/// What a deck's waveforms are drawn from now.
++pub(crate) struct Source<'a> {
++    pub(crate) deck: usize,
++    pub(crate) track: Option<&'a Arc<GpuTrack>>,
++    pub(crate) samples: Option<Arc<dyn Samples>>,
++    pub(crate) eq: Option<[f32; 3]>,
++    /// The large waveform's frame and the overview's.
++    pub(crate) frames: [Option<&'a Frame>; 2],
++}
++
++#[derive(Default)]
++pub(crate) struct Mirror {
++    pictures: [[Option<Picture>; 2]; 4],
++}
++
++impl Mirror {
++    /// Adds the deck's two pictures to `encoder`, while a screen wants them.
++    pub(crate) fn draw(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        renderer: &WaveformRenderer,
++        source: Source,
++        encoder: &mut wgpu::CommandEncoder,
++    ) {
++        if !waves::mirror_wanted() || source.deck >= 4 {
++            return;
++        }
++        for (k, &(mode, width, height)) in SIZES.iter().enumerate() {
++            let slot = &mut self.pictures[source.deck][k];
++            let (Some(track), Some(frame)) = (source.track, source.frames[k]) else {
++                waves::set_mirror(source.deck, k, None);
++                continue;
++            };
++            let p = slot.get_or_insert_with(|| {
++                let stride = (width * 4).next_multiple_of(256);
++                Picture {
++                    view: WaveformView::new(device, mode, width, height),
++                    buffer: device.create_buffer(&wgpu::BufferDescriptor {
++                        label: Some("controller waveform"),
++                        size: u64::from(stride * height),
++                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
++                        mapped_at_creation: false,
++                    }),
++                    stride,
++                    mapped: None,
++                    copied: false,
++                    due: Instant::now(),
++                }
++            });
++            if p.mapped.is_some() || p.due > Instant::now() {
++                continue;
++            }
++            p.due = Instant::now() + EVERY;
++            p.view.set_style(wave_look::style());
++            p.view.set_stem_layout(wave_look::stem_layout());
++            p.view.set_palette(wave_look::palette());
++            p.view.set_half(wave_look::half());
++            p.view.set_needle(wave_look::needle());
++            if mode == Mode::Scrolling {
++                p.view.set_eq(source.eq);
++                p.view.set_samples(source.samples.clone());
++            }
++            p.view.set_track(device, renderer, Some(track));
++            p.view
++                .encode_render(device, queue, renderer, Some(frame), 1.0, encoder);
++            encoder.copy_texture_to_buffer(
++                p.view.texture().as_image_copy(),
++                wgpu::TexelCopyBufferInfo {
++                    buffer: &p.buffer,
++                    layout: wgpu::TexelCopyBufferLayout {
++                        offset: 0,
++                        bytes_per_row: Some(p.stride),
++                        rows_per_image: None,
++                    },
++                },
++                wgpu::Extent3d {
++                    width,
++                    height,
++                    depth_or_array_layers: 1,
++                },
++            );
++            p.copied = true;
++        }
++    }
++
++    /// After the frame is submitted: hands finished pictures to the screens.
++    /// True while one is still on its way.
++    pub(crate) fn collect(&mut self, device: &wgpu::Device) -> bool {
++        let mut waiting = false;
++        for deck in &mut self.pictures {
++            for p in deck.iter_mut().flatten() {
++                if std::mem::take(&mut p.copied) {
++                    let ready = Arc::new(AtomicBool::new(false));
++                    let flag = ready.clone();
++                    p.buffer.map_async(wgpu::MapMode::Read, .., move |r| {
++                        flag.store(r.is_ok(), Ordering::Release);
++                    });
++                    p.mapped = Some(ready);
++                }
++                waiting |= p.mapped.is_some();
++            }
++        }
++        if !waiting {
++            return false;
++        }
++        let _ = device.poll(wgpu::PollType::Poll);
++        waiting = false;
++        for (d, deck) in self.pictures.iter_mut().enumerate() {
++            for (k, slot) in deck.iter_mut().enumerate() {
++                let Some(p) = slot else { continue };
++                let Some(ready) = &p.mapped else { continue };
++                if !ready.load(Ordering::Acquire) {
++                    waiting = true;
++                    continue;
++                }
++                let (_, width, height) = SIZES[k];
++                if let Ok(data) = p.buffer.get_mapped_range(..) {
++                    let pixels = data
++                        .chunks(p.stride as usize)
++                        .flat_map(|row| row[..width as usize * 4].chunks(4))
++                        .map(|c| [c[0], c[1], c[2]])
++                        .collect();
++                    waves::set_mirror(d, k, Some((width, height, pixels)));
++                }
++                p.buffer.unmap();
++                p.mapped = None;
++            }
++        }
++        waiting
++    }
++}
 diff --git a/crates/controllers/src/display.rs b/crates/controllers/src/display.rs
-index 264890b8..db3cbe55 100644
+index 264890b8..5cc3eaa5 100644
 --- a/crates/controllers/src/display.rs
 +++ b/crates/controllers/src/display.rs
 @@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
@@ -117,17 +356,29 @@ index 264890b8..db3cbe55 100644
          }
      }
  
-@@ -192,6 +197,9 @@ impl Screen {
+@@ -192,6 +197,21 @@ impl Screen {
          let mut state = State::default();
          match self.def.view {
              View::Deck | View::Jog | View::Waveform => state.deck = self.deck(registry, n),
 +            View::Mk3Jogs | View::Mk3Decks => {
 +                state.decks = (1..=4).map(|n| self.deck(registry, n)).collect();
++                let kind = usize::from(self.def.view == View::Mk3Jogs);
++                for (i, deck) in state.decks.iter_mut().enumerate() {
++                    // A stopped deck's picture stays good; a playing one's
++                    // is old when openDJ has stopped drawing (hidden window).
++                    deck.picture = crate::waves::mirror(i, kind)
++                        .filter(|(age, _)| !deck.playing || *age < 0.5)
++                        .map(|(_, p)| Frame {
++                            width: p.0 as usize,
++                            height: p.1 as usize,
++                            pixels: p.2.clone(),
++                        });
++                }
 +            }
              View::Fx => {
                  let unit = format!("[EffectRack1_EffectUnit{n}]");
                  state.heading = format!("FX {n}");
-@@ -251,14 +259,18 @@ impl Screen {
+@@ -251,14 +271,18 @@ impl Screen {
          let duration = get(registry, &g, "duration");
          let title = crate::texts::text(&g, "title");
          let loaded = get(registry, &g, "track_loaded") > 0.0;
@@ -154,7 +405,7 @@ index 264890b8..db3cbe55 100644
          }
          let cues = (1..=16)
              .filter(|k| get(registry, &g, &format!("hotcue_{k}_enabled")) > 0.0)
-@@ -275,19 +287,46 @@ impl Screen {
+@@ -275,19 +299,47 @@ impl Screen {
                  })
              })
              .collect();
@@ -201,10 +452,11 @@ index 264890b8..db3cbe55 100644
              rate: WAVE_RATE,
 -            cover: self.cover.clone(),
 +            cover: cache.cover.clone(),
++            picture: None,
              cues,
          }
      }
-@@ -296,6 +335,9 @@ impl Screen {
+@@ -296,6 +348,9 @@ impl Screen {
  /// Waveform slices a second the deck views keep.
  const WAVE_RATE: f64 = 20.0;
  
@@ -215,10 +467,10 @@ index 264890b8..db3cbe55 100644
  fn slices(group: &str) -> Vec<[u8; 4]> {
      crate::waves::for_group(group, WAVE_RATE)
 diff --git a/crates/controllers/src/waves.rs b/crates/controllers/src/waves.rs
-index cccdfa8b..11cf5657 100644
+index cccdfa8b..c7bf673f 100644
 --- a/crates/controllers/src/waves.rs
 +++ b/crates/controllers/src/waves.rs
-@@ -50,6 +50,31 @@ pub fn set_cover_source(source: Option<CoverSource>) {
+@@ -50,6 +50,64 @@ pub fn set_cover_source(source: Option<CoverSource>) {
      *COVER_SOURCE.write().unwrap() = source;
  }
  
@@ -245,6 +497,39 @@ index cccdfa8b..11cf5657 100644
 +pub(crate) fn beats_for_deck(deck: usize, seconds: f64) -> Option<Beats> {
 +    let source = BEAT_SOURCE.read().unwrap().clone();
 +    source.and_then(|s| s(deck, seconds))
++}
++
++/// A waveform as openDJ draws it: width, height and RGB pixels.
++pub type Picture = (u32, u32, Vec<[u8; 3]>);
++
++type Mirrored = Option<(std::time::Instant, Arc<Picture>)>;
++
++/// Each deck's large waveform and overview, drawn by the app for the screens.
++static MIRROR: RwLock<[[Mirrored; 2]; 4]> = RwLock::new([const { [None, None] }; 4]);
++/// When a screen last asked for them.
++static WANTED: RwLock<Option<std::time::Instant>> = RwLock::new(None);
++
++/// Whether a screen is showing openDJ's waveforms.
++pub fn mirror_wanted() -> bool {
++    WANTED
++        .read()
++        .unwrap()
++        .is_some_and(|at| at.elapsed().as_secs() < 2)
++}
++
++/// Gives the screens deck `deck`'s (0 for deck 1) large waveform (`kind` 0)
++/// or overview (1).
++pub fn set_mirror(deck: usize, kind: usize, picture: Option<Picture>) {
++    MIRROR.write().unwrap()[deck][kind] =
++        picture.map(|p| (std::time::Instant::now(), Arc::new(p)));
++}
++
++/// The picture for a screen, with its age in seconds.
++pub(crate) fn mirror(deck: usize, kind: usize) -> Option<(f64, Arc<Picture>)> {
++    *WANTED.write().unwrap() = Some(std::time::Instant::now());
++    MIRROR.read().unwrap()[deck][kind]
++        .as_ref()
++        .map(|(at, p)| (at.elapsed().as_secs_f64(), p.clone()))
 +}
 +
  /// The deck number (from 1) of `group` ("[Channel2]"), if it is a deck.
@@ -282,10 +567,10 @@ index d791f5a1..ab5734ef 100644
 +pub use view::{render, Block, State, Theme, View};
 diff --git a/crates/screens/src/mk3.rs b/crates/screens/src/mk3.rs
 new file mode 100644
-index 00000000..c4977565
+index 00000000..50c09ec3
 --- /dev/null
 +++ b/crates/screens/src/mk3.rs
-@@ -0,0 +1,430 @@
+@@ -0,0 +1,454 @@
 +//! Two 480 x 272 views for the Maschine MK3: `mk3-jogs` (cover with a jog
 +//! ring, overview and phrase blocks per deck) and `mk3-decks` (the playing
 +//! decks stacked, with scrolling waveforms).
@@ -371,7 +656,25 @@ index 00000000..c4977565
 +    [(c >> 16) as u8, (c >> 8) as u8, c as u8]
 +}
 +
++/// openDJ's own drawing, stretched into the space.
++fn picture(f: &mut Frame, p: &Frame, x: i64, y: i64, w: i64, h: i64) {
++    if p.width == 0 || p.height == 0 || w <= 0 || h <= 0 {
++        return;
++    }
++    for dy in 0..h {
++        let row = dy as usize * p.height / h as usize * p.width;
++        for dx in 0..w {
++            let c = p.pixels[row + dx as usize * p.width / w as usize];
++            f.fill(x + dx, y + dy, 1, 1, c);
++        }
++    }
++}
++
 +fn overview(f: &mut Frame, d: &Deck, x: i64, y: i64, w: i64, h: i64) {
++    if let Some(p) = &d.picture {
++        picture(f, p, x, y, w, h);
++        return;
++    }
 +    if d.waveform.is_empty() {
 +        f.fill(x, y + h / 2, w, 1, OFF);
 +        return;
@@ -462,7 +765,7 @@ index 00000000..c4977565
 +        f.text(&d.artist, (x + 28) as f64, 33.0, 13.0, DIM, 206.0);
 +        let (cx, cy, r) = ((x + 120) as f64, 128.0, 88.0);
 +        match &d.cover {
-+            Some(cover) => f.disc(cover, cx, cy, r - 9.0, 0.0),
++            Some(cover) => f.image(cover, cx as i64 - 88, cy as i64 - 88, 176, 176),
 +            None => f.ring(cx, cy, 0.0, r - 9.0, 0.0, t.panel, t.panel),
 +        }
 +        f.ring(cx, cy, r - 6.0, r, d.position, RING, OFF);
@@ -502,7 +805,7 @@ index 00000000..c4977565
 +    f.text(&d.title, (x + 26) as f64, (y + 18) as f64, 14.0, WHITE, 208.0);
 +    let (cx, cy, r) = ((x + 60) as f64, (y + 63) as f64, 39.0);
 +    match &d.cover {
-+        Some(cover) => f.disc(cover, cx, cy, r - 7.0, 0.0),
++        Some(cover) => f.image(cover, cx as i64 - 39, cy as i64 - 39, 78, 78),
 +        None => f.ring(cx, cy, 0.0, r - 7.0, 0.0, t.panel, t.panel),
 +    }
 +    f.ring(cx, cy, r - 5.0, r, d.position, RING, OFF);
@@ -554,6 +857,10 @@ index 00000000..c4977565
 +/// The waveform around now, the play position a quarter of the way across.
 +fn wave(f: &mut Frame, d: &Deck, y: i64, h: i64) {
 +    let w = f.width as i64;
++    if let Some(p) = &d.picture {
++        picture(f, p, 0, y, w, h);
++        return;
++    }
 +    let head = w / 4;
 +    if d.waveform.is_empty() || d.rate <= 0.0 {
 +        f.fill(0, y + h / 2, w, 1, OFF);
@@ -584,7 +891,7 @@ index 00000000..c4977565
 +    if !d.loaded {
 +        return;
 +    }
-+    let text = format!("{} · {}", d.title, d.artist);
++    let text = format!("{} · {}", d.artist, d.title);
 +    let w = width(f, &text, 13.0).min(300.0);
 +    f.fill(470 - w as i64, bottom - 18, w as i64 + 10, 18, BLACK);
 +    f.text(&text, 475.0 - w, (bottom - 5) as f64, 13.0, WHITE, 300.0);
@@ -631,9 +938,10 @@ index 00000000..c4977565
 +    }
 +    let side = if d.cover.is_some() { 92 } else { 0 };
 +    let x = if side > 0 { 102.0 } else { 8.0 };
-+    let text = format!("{} · {}", d.title, d.artist);
++    let text = format!("{} · {}", d.artist, d.title);
 +    let ty = at(43, 20);
-+    f.text(&text, x, (ty + 15) as f64, 17.0, WHITE, 472.0 - x);
++    let tw = width(f, &text, 17.0).min(472.0 - x);
++    f.text(&text, 472.0 - tw, (ty + 15) as f64, 17.0, WHITE, 472.0 - x);
 +    let wy = at(63, 72);
 +    wave(f, d, wy, 72);
 +    if let Some(cover) = &d.cover {
@@ -684,6 +992,7 @@ index 00000000..c4977565
 +            waveform,
 +            rate: 20.0,
 +            cover: Some(cover),
++            picture: None,
 +            cues: vec![(0.0, [0x00, 0x60, 0xE0]), (0.2, [0x00, 0xC0, 0x30]), (0.62, [0xC0, 0x30, 0x80])],
 +            bar_in_group: 2,
 +            bars_left: 9,
@@ -717,7 +1026,7 @@ index 00000000..c4977565
 +    }
 +}
 diff --git a/crates/screens/src/view.rs b/crates/screens/src/view.rs
-index 19c9b99b..fcfe3520 100644
+index 19c9b99b..ccc0f731 100644
 --- a/crates/screens/src/view.rs
 +++ b/crates/screens/src/view.rs
 @@ -21,11 +21,17 @@ pub enum View {
@@ -748,7 +1057,7 @@ index 19c9b99b..fcfe3520 100644
              _ => return None,
          })
      }
-@@ -87,6 +95,26 @@ pub struct Deck {
+@@ -87,6 +95,28 @@ pub struct Deck {
      pub cover: Option<Frame>,
      /// Hot cues: where (0 to 1) and their colour.
      pub cues: Vec<(f64, Rgb)>,
@@ -763,6 +1072,8 @@ index 19c9b99b..fcfe3520 100644
 +    pub bars_total: i64,
 +    /// The track's phrases.
 +    pub blocks: Vec<Block>,
++    /// openDJ's own drawing of the view's waveform.
++    pub picture: Option<Frame>,
 +}
 +
 +/// A phrase: its start and end (0 to 1 of the track), name and colour.
@@ -775,7 +1086,7 @@ index 19c9b99b..fcfe3520 100644
  }
  
  /// A knob on the effects or macros view.
-@@ -103,6 +131,8 @@ pub struct Knob {
+@@ -103,6 +133,8 @@ pub struct Knob {
  #[derive(Clone, Debug, Default, PartialEq)]
  pub struct State {
      pub deck: Deck,
@@ -784,7 +1095,7 @@ index 19c9b99b..fcfe3520 100644
      /// The effect unit's or the instrument's name.
      pub heading: String,
      pub knobs: Vec<Knob>,
-@@ -128,6 +158,14 @@ pub fn render(view: View, state: &State, width: usize, height: usize, theme: &Th
+@@ -128,6 +160,14 @@ pub fn render(view: View, state: &State, width: usize, height: usize, theme: &Th
              state.page_color.unwrap_or(theme.accent),
          ),
          View::Browser => browser(&mut f, state, theme),
@@ -799,7 +1110,7 @@ index 19c9b99b..fcfe3520 100644
      }
      f
  }
-@@ -441,7 +479,9 @@ mod tests {
+@@ -441,7 +481,9 @@ mod tests {
                  rate: 10.0,
                  cover: Some(cover),
                  cues: vec![(0.1, [0xE0, 0x40, 0x40]), (0.5, [0x40, 0xC0, 0x60])],

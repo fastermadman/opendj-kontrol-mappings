@@ -167,8 +167,10 @@ NILights.eq = function(deck, band) {
 NILights.waves = {};
 NILights.wave = function(deck, perSecond) {
     var duration = engine.getValue(deck, "duration");
-    var key = deck + " " + perSecond;
-    var had = this.waves[key];
+    var had = this.waves[deck];
+    if (had && had.perSecond !== perSecond) {
+        had = null;
+    }
     var short = had && had.data.length / 4 < duration * perSecond - 2;
     if (!had || had.duration !== duration || (short && Date.now() - had.at >= 2000)) {
         var data = engine.getWaveform(deck, perSecond);
@@ -181,7 +183,7 @@ NILights.wave = function(deck, perSecond) {
             all.sort(function(a, b) { return a - b; });
             return all[Math.floor(all.length * 0.95)] || 255;
         });
-        had = this.waves[key] = {duration: duration, at: Date.now(), data: data, peaks: peaks};
+        had = this.waves[deck] = {perSecond: perSecond, duration: duration, at: Date.now(), data: data, peaks: peaks};
     }
     return had;
 };

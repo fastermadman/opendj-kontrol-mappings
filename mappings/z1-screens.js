@@ -195,18 +195,18 @@ TraktorZ1MK2.middleScreen = function() {
     } else {
         NIScreens.centre(buf, 64, 0, "16x32", tempo);
     }
+    // Each deck's key by its letter, the Mixer FX between them.
     var name = this.mixerName(0), other = this.mixerName(1);
     var letters = this.cd ? "CD" : "AB";
-    if (other === name) {
-        NIScreens.centre(buf, 64, 28, "8x16", name);
-        NIScreens.text(buf, 0, 28, "8x16", letters[0]);
-        NIScreens.text(buf, 120, 28, "8x16", letters[1]);
-    } else {
-        // The channels differ: each on its own side.
-        NIScreens.text(buf, 0, 28, "8x16", letters[0] + " " + name.slice(0, 5));
-        var right = other.slice(0, 5) + " " + letters[1];
-        NIScreens.text(buf, 128 - NIScreens.width("8x16", right), 28, "8x16", right);
-    }
+    var keys = [0, 1].map(function(side) {
+        var deck = TraktorZ1MK2.deck(side);
+        return engine.getValue(deck, "track_loaded") ? NILights.keyText(deck) : "";
+    });
+    var left = letters[0] + " " + keys[0], right = keys[1] + " " + letters[1];
+    NIScreens.text(buf, 0, 28, "8x16", left);
+    NIScreens.text(buf, 128 - NIScreens.width("8x16", right), 28, "8x16", right);
+    var fx = other === name ? name.slice(0, 8) : name.slice(0, 3) + "/" + other.slice(0, 3);
+    NIScreens.centre(buf, 64, 32, "5x8", fx);
     var on = engine.getValue(this.BEAT_FX, "enabled");
     NIScreens.box(buf, 0, 44, 128, on ? 20 : 1);
     NIScreens.centre(buf, 64, 46, "8x16", NIScreens.effectName(this.BEAT_FX).slice(0, 16), on ? 0 : 1);

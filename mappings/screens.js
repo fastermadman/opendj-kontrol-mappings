@@ -176,7 +176,15 @@ NIScreens.titled = function(title, value) {
     return buf;
 };
 
-// A deck's scrolling waveform, 4 beats across with now at the left edge: the
+// Beats across a deck's waveform: as much of the track as openDJ's zoom shows
+// (10 s at step 8, each step out 1.33 times more), else 4.
+NIScreens.span = function(deck) {
+    var level = engine.getValue(deck, "waveform_zoom");
+    var seconds = 10 * Math.pow(1.3338821889262567, 8 - level);
+    return level ? seconds * (NILights.bpm(deck) || 120) / 60 : 4;
+};
+
+// A deck's scrolling waveform, openDJ's zoom across with now at the left edge: the
 // bass as an outlined field of dots, mids and highs solid inside it. Each band
 // is measured against the track's own loud parts, so the kicks stand out, and
 // turning an EQ down shrinks what it takes away. mid: the centre row; bass and
@@ -185,7 +193,7 @@ NIScreens.wave = function(buf, deck, x, width, mid, bass, rest) {
     if (!engine.getValue(deck, "track_loaded")) {
         return;
     }
-    var perSecond = width / 4 * (NILights.bpm(deck) || 120) / 60;
+    var perSecond = width / this.span(deck) * (NILights.bpm(deck) || 120) / 60;
     var wave = NILights.wave(deck, perSecond);
     var gain = [NILights.eq(deck, 1), NILights.eq(deck, 2), NILights.eq(deck, 3)];
     var from = Math.round(NILights.seconds(deck) * perSecond);
@@ -227,10 +235,11 @@ NIScreens.beats = function(buf, deck, x, width, y, height, skip) {
     if (!engine.getValue(deck, "track_loaded")) {
         return;
     }
-    var beat = NILights.beat(deck), span = width / 4;
+    var beat = NILights.beat(deck), span = width / this.span(deck);
     for (var b = Math.ceil(beat); (b - beat) * span < width; b++) {
         var at = x + Math.round((b - beat) * span);
-        if (!skip || !skip(at)) {
+        // Zoomed far out, only the bar lines.
+        if ((span >= 4 || NILights.mod(b, 4) === 0) && (!skip || !skip(at))) {
             this.box(buf, at, y, NILights.mod(b, 4) === 0 ? 4 : 1, height);
         }
     }
