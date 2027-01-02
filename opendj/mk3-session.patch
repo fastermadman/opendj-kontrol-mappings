@@ -1,0 +1,456 @@
+diff --git a/crates/app/src/main.rs b/crates/app/src/main.rs
+index 6bde65e8..243e5f6f 100644
+--- a/crates/app/src/main.rs
++++ b/crates/app/src/main.rs
+@@ -137,6 +137,7 @@ mod session;
+ mod session_decks;
+ mod session_faces;
+ mod session_sample;
++mod session_script;
+ mod settings;
+ mod shortcuts;
+ mod shutdown;
+@@ -1457,6 +1458,7 @@ fn run(graphics: Rc<graphics::Choice>) -> Result<(), Box<dyn std::error::Error>>
+         )));
+         // And their cover art, as a small JPEG.
+         let loaded = engine.loaded_tracks();
++        session_script::install();
+         opendj_controllers::waves::set_cover_source(Some(std::sync::Arc::new(
+             move |deck, size| {
+                 let track = loaded
+diff --git a/crates/app/src/session.rs b/crates/app/src/session.rs
+index 6c6e6e81..a1178129 100644
+--- a/crates/app/src/session.rs
++++ b/crates/app/src/session.rs
+@@ -2077,6 +2077,7 @@ fn tick(app: &AppWindow) {
+     if RUNNING.with(|r| r.borrow().is_none()) {
+         set_keys(None);
+         release_keys();
++        crate::session_script::share(None);
+         crate::remote_session::share(None);
+     }
+     with_running(|r| {
+@@ -2231,6 +2232,7 @@ fn tick(app: &AppWindow) {
+         };
+         let octave = keys.map_or(0, |t| r.faces.octave_of(t));
+         KEY_OCTAVE.store(octave, std::sync::atomic::Ordering::Relaxed);
++        crate::session_script::share(Some((&c, r.decks.all_shown(r.tracks))));
+         set_keys(keys.map(|t| (c.clone(), t)));
+         if changed || r.checked == 0 || r.device_track != Some(picked) {
+             ui.set_device_track(picked as i32);
+diff --git a/crates/app/src/session_faces.rs b/crates/app/src/session_faces.rs
+index eae4d07e..7c4e79e3 100644
+--- a/crates/app/src/session_faces.rs
++++ b/crates/app/src/session_faces.rs
+@@ -221,6 +221,9 @@ impl Faces {
+             // The instrument face's own colour, as for a plug-in with none.
+             colors.push(13);
+         }
++        for (d, name) in names.iter().enumerate() {
++            opendj_controllers::texts::set_text(&session_face_group(d), "name", name.as_str());
++        }
+         ui.set_session_names(ModelRc::new(VecModel::from(names)));
+         ui.set_session_formats(ModelRc::new(VecModel::from(formats)));
+         ui.set_session_colors(ModelRc::new(VecModel::from(colors)));
+@@ -311,8 +314,14 @@ fn knobs(app: &AppWindow, c: &Controls, d: usize, t: usize, face: &mut Face, h:
+     }
+ }
+ 
+-/// The knob names and page names on deck `d`'s face.
++/// The knob names and page names on deck `d`'s face, and for controller
++/// screens (`engine.getText("[SessionDeckN]", "parameter1_name")`).
+ fn show_names(app: &AppWindow, d: usize, face: &Face) {
++    let group = session_face_group(d);
++    for k in 0..INSTRUMENT_PARAMETERS {
++        let name = face.names.get(k).map_or("", String::as_str);
++        opendj_controllers::texts::set_text(&group, &format!("parameter{}_name", k + 1), name);
++    }
+     let names: Vec<SharedString> = face.names.iter().map(SharedString::from).collect();
+     let pages: Vec<SharedString> = face.pages.iter().map(SharedString::from).collect();
+     crate::instrument_slots::update(app, crate::instrument_slots::session_slot(d), |v| {
+diff --git a/crates/app/src/session_script.rs b/crates/app/src/session_script.rs
+new file mode 100644
+index 00000000..ec0cab12
+--- /dev/null
++++ b/crates/app/src/session_script.rs
+@@ -0,0 +1,177 @@
++//! openDJ: the Session as a controller script plays it,
++//! `engine.session("[SessionDeckN]", command, a, b)`, on the track deck N
++//! plays on its own. Runs on the controller's thread, so a note is not held
++//! up by a frame.
++//!
++//! The answer is -2 with no Session open and -1 when the deck plays no track.
++//!
++//! - `note` pitch, velocity 0..1 (0 lets go; the release goes where the
++//!   press went, whatever the deck plays by then)
++//! - `state`: 0 no clip, 1 stopped, 2 playing, 3 recording
++//! - `record` bars: a new clip in an empty slot, or overdub the one playing;
++//!   again to stop recording
++//! - `play` / `stop`: launch the deck's clip, or stop the track
++//! - `clear`, `double`, `quantize` amount 0..1, `nudge` beats
++//! - `undo`, `redo`, `metronome` (the whole Session's)
++
++use std::collections::HashMap;
++use std::sync::{Arc, Mutex};
++
++use opendj_studio_engine::control::Controls;
++use opendj_studio_engine::engine::SlotState;
++
++const DECKS: usize = opendj_engine::NUM_DECKS;
++
++#[derive(Default)]
++struct Shared {
++    controls: Option<Arc<Controls>>,
++    tracks: [Option<usize>; DECKS],
++    /// The clip each deck's REC, PLAY and edits work on.
++    clips: HashMap<usize, usize>,
++    /// Notes held, by deck and pitch: where they went.
++    held: HashMap<(usize, u8), (Arc<Controls>, usize)>,
++}
++
++static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
++
++/// Keeps the script side in step with the open Session (None: none open).
++pub(crate) fn share(session: Option<(&Arc<Controls>, [Option<usize>; DECKS])>) {
++    let mut shared = SHARED.lock().unwrap();
++    let s = shared.get_or_insert_with(Default::default);
++    match session {
++        Some((c, tracks)) => {
++            if !s.controls.as_ref().is_some_and(|old| Arc::ptr_eq(old, c)) {
++                s.clips.clear();
++            }
++            s.controls = Some(c.clone());
++            s.tracks = tracks;
++        }
++        None => {
++            for ((_, pitch), (c, t)) in s.held.drain() {
++                c.note(t, pitch, 0.0);
++            }
++            s.controls = None;
++            s.clips.clear();
++        }
++    }
++}
++
++/// Registers this with the controllers.
++pub(crate) fn install() {
++    opendj_controllers::session::set_handler(Some(Arc::new(call)));
++}
++
++fn deck_of(group: &str) -> Option<usize> {
++    let n: usize = group
++        .strip_prefix("[SessionDeck")?
++        .strip_suffix(']')?
++        .parse()
++        .ok()?;
++    (1..=DECKS).contains(&n).then(|| n - 1)
++}
++
++fn call(group: &str, command: &str, a: f64, b: f64) -> f64 {
++    let Some(d) = deck_of(group) else {
++        return -1.0;
++    };
++    let mut shared = SHARED.lock().unwrap();
++    let s = shared.get_or_insert_with(Default::default);
++    // A release first: it must work after the deck or the Session changed.
++    if command == "note" && b <= 0.0 {
++        let pitch = a.clamp(0.0, 127.0) as u8;
++        if let Some((c, t)) = s.held.remove(&(d, pitch)) {
++            c.note(t, pitch, 0.0);
++        }
++        return 1.0;
++    }
++    let Some(c) = s.controls.clone() else {
++        return -2.0;
++    };
++    match command {
++        "undo" => return f64::from(u8::from(c.undo(false))),
++        "redo" => return f64::from(u8::from(c.undo(true))),
++        "metronome" => {
++            c.toggle_metronome();
++            return f64::from(u8::from(c.metronome()));
++        }
++        _ => {}
++    }
++    let Some(t) = s.tracks[d] else {
++        return -1.0;
++    };
++    if command == "note" {
++        let pitch = a.clamp(0.0, 127.0) as u8;
++        if let Some((old, ot)) = s.held.remove(&(d, pitch)) {
++            old.note(ot, pitch, 0.0);
++        }
++        c.note(t, pitch, b.clamp(0.0, 1.0) as f32);
++        s.held.insert((d, pitch), (c, t));
++        return 1.0;
++    }
++    let scenes = c.scene_count();
++    let recording = c.recording().filter(|r| r.0 == t).map(|r| r.1);
++    let playing = (0..scenes).find(|&x| c.monitor.slot(t, x) == SlotState::Playing);
++    // The clip playing or recording, else the last used, else the first.
++    let clip = recording
++        .or(playing)
++        .or_else(|| s.clips.get(&t).copied().filter(|&x| c.has_clip(t, x)))
++        .or_else(|| (0..scenes).find(|&x| c.has_clip(t, x)));
++    if let Some(x) = clip {
++        s.clips.insert(t, x);
++    }
++    let done = match command {
++        "state" => {
++            return match clip {
++                _ if recording.is_some() => 3.0,
++                Some(_) if playing.is_some() => 2.0,
++                Some(_) => 1.0,
++                None => 0.0,
++            }
++        }
++        "record" => {
++            let slot = recording
++                .or(playing)
++                .or_else(|| (0..scenes).find(|&x| !c.has_clip(t, x)));
++            slot.is_some_and(|x| {
++                if recording.is_none() && !c.has_clip(t, x) {
++                    // The Session's Fixed Length, as its own button sets it.
++                    c.set_fixed_length((a >= 1.0).then_some(a as u32));
++                }
++                s.clips.insert(t, x);
++                c.record(t, x)
++            })
++        }
++        "play" => clip.is_some_and(|x| {
++            c.launch(t, x);
++            true
++        }),
++        "stop" => {
++            if let Some(x) = recording {
++                c.record(t, x);
++            }
++            c.stop(t);
++            true
++        }
++        "clear" => clip.is_some_and(|x| c.put_clip(t, x, None)),
++        "double" => clip.is_some_and(|x| c.double_loop(t, x)),
++        "quantize" => clip.is_some_and(|x| c.quantize_clip(t, x, a.clamp(0.0, 1.0))),
++        "nudge" => clip.is_some_and(|x| c.nudge_clip(t, x, a)),
++        _ => false,
++    };
++    f64::from(u8::from(done))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn groups_name_their_deck_and_no_session_says_so() {
++        assert_eq!(deck_of("[SessionDeck3]"), Some(2));
++        assert_eq!(deck_of("[SessionDeck9]"), None);
++        assert_eq!(deck_of("[Channel1]"), None);
++        share(None);
++        assert_eq!(call("[SessionDeck3]", "state", 0.0, 0.0), -2.0);
++        assert_eq!(call("[SessionDeck3]", "note", 60.0, 0.0), 1.0);
++    }
++}
+diff --git a/crates/controllers/src/lib.rs b/crates/controllers/src/lib.rs
+index 3917d491..f88d69f7 100644
+--- a/crates/controllers/src/lib.rs
++++ b/crates/controllers/src/lib.rs
+@@ -38,6 +38,7 @@ pub mod quick;
+ pub mod routing;
+ mod rows;
+ pub mod screen;
++pub mod session;
+ mod script;
+ pub mod support;
+ pub mod texts;
+diff --git a/crates/controllers/src/prelude.js b/crates/controllers/src/prelude.js
+index 8e63413a..bb4da26c 100644
+--- a/crates/controllers/src/prelude.js
++++ b/crates/controllers/src/prelude.js
+@@ -141,6 +141,10 @@
+         getText(group, key) {
+             return String(native.text(String(group), String(key)));
+         },
++        // openDJ: play notes and record in the Session, on the track deck N
++        // plays ("[SessionDeckN]"); see the app's session_script.rs.
++        session: (group, command, a, b) =>
++            native.session(String(group), String(command), Number(a) || 0, Number(b) || 0),
+         stopTimer(id) {
+             if (timers.delete(id)) {
+                 native.timerStop(id);
+diff --git a/crates/controllers/src/script.rs b/crates/controllers/src/script.rs
+index 6c9987ae..d3539998 100644
+--- a/crates/controllers/src/script.rs
++++ b/crates/controllers/src/script.rs
+@@ -413,6 +413,9 @@ fn natives<'js>(ctx: &Ctx<'js>, host: &Rc<RefCell<Host>>) -> rquickjs::Result<Ob
+     native!("cover", |h, g: String, size: f64| {
+         crate::waves::cover_for_group(&h.layered(&g), size)
+     });
++    native!("session", |h, g: String, c: String, a: f64, b: f64| {
++        crate::session::call(&h.layered(&g), &c, a, b)
++    });
+     native!("text", |h, g: String, k: String| {
+         if g == crate::browse::GROUP {
+             return h.browse_text(&k);
+diff --git a/crates/controllers/src/session.rs b/crates/controllers/src/session.rs
+new file mode 100644
+index 00000000..7114602c
+--- /dev/null
++++ b/crates/controllers/src/session.rs
+@@ -0,0 +1,20 @@
++//! openDJ: what controller scripts can do in the Session beyond controls:
++//! play notes and record clips (`engine.session(group, command, a, b)`).
++//! The app does the work and registers it here.
++
++use std::sync::{Arc, Mutex};
++
++/// Group, command and two numbers in; a number out.
++pub type Handler = Arc<dyn Fn(&str, &str, f64, f64) -> f64 + Send + Sync>;
++
++static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
++
++pub fn set_handler(handler: Option<Handler>) {
++    *HANDLER.lock().unwrap() = handler;
++}
++
++/// The handler's answer; -2 (no Session) with none registered.
++pub fn call(group: &str, command: &str, a: f64, b: f64) -> f64 {
++    let handler = HANDLER.lock().unwrap().clone();
++    handler.map_or(-2.0, |h| h(group, command, a, b))
++}
+diff --git a/crates/engine/src/looper.rs b/crates/engine/src/looper.rs
+index f7ddbdba..d426e501 100644
+--- a/crates/engine/src/looper.rs
++++ b/crates/engine/src/looper.rs
+@@ -110,6 +110,9 @@ pub struct LayerControls {
+     pub bars: ControlHandle,
+     /// Where it is in its loop, 0 to 1.
+     pub position: ControlHandle,
++    /// openDJ: how much later than recorded the loop plays, in 64ths of a
++    /// beat (negative is earlier). A controller sets it; 0 is as recorded.
++    pub nudge: ControlHandle,
+ }
+ 
+ pub struct LooperControls {
+@@ -127,6 +130,9 @@ pub struct LooperControls {
+     undo_edge: Edge,
+     pub redo: ControlHandle,
+     redo_edge: Edge,
++    /// openDJ: what UNDO would take back, for a screen: the layer (1 to 4),
++    /// plus 10 when it is an overdub; 0 for nothing.
++    pub undo_what: ControlHandle,
+     /// After recording a layer, overdub it at once instead of playing it.
+     pub after: ControlHandle,
+     /// The looper's own tempo, used while nothing leads; shows the tempo
+@@ -163,6 +169,7 @@ impl LooperControls {
+             undo_edge: Edge::default(),
+             redo: reg.push(g, "redo"),
+             redo_edge: Edge::default(),
++            undo_what: reg.indicator(g, "undo_what", 14.0),
+             after: reg.toggle(g, "after"),
+             bpm: reg.create(g, "bpm", 120.0, 40.0, 240.0, Behavior::Free),
+             following: reg.indicator(g, "following", 1.0),
+@@ -187,6 +194,14 @@ impl LooperControls {
+                     state: reg.indicator(g, &format!("layer{n}_state"), OVERDUBBING as f64),
+                     bars: reg.indicator(g, &format!("layer{n}_bars"), 16.0),
+                     position: reg.indicator(g, &format!("layer{n}_position"), 1.0),
++                    nudge: reg.create(
++                        g,
++                        &format!("layer{n}_nudge"),
++                        0.0,
++                        -256.0,
++                        256.0,
++                        Behavior::Free,
++                    ),
+                 }
+             }),
+         }
+@@ -223,6 +238,8 @@ struct Layer {
+     /// Undone: kept (REDO brings it back) but silent and free for a new
+     /// recording.
+     undone: bool,
++    /// The nudge already moved into `start`, in 64ths of a beat.
++    nudged: f64,
+ }
+ 
+ impl Layer {
+@@ -393,6 +410,19 @@ impl Looper {
+             if l.tap_edge.pressed(&l.tap) {
+                 start |= self.tap(k, bpm);
+             }
++            let l = &self.c.layers[k];
++            let layer = &mut self.layers[k];
++            match layer.state {
++                PLAYING | OVERDUBBING => {
++                    let want = l.nudge.get().round();
++                    layer.start += (want - layer.nudged) / 64.0;
++                    layer.nudged = want;
++                }
++                // A new recording starts as recorded; an undone layer keeps
++                // its nudge for REDO.
++                EMPTY if layer.undone => {}
++                _ => l.nudge.set(0.0),
++            }
+         }
+         if self.c.capture_edge.pressed(&self.c.capture) {
+             start |= self.capture(bpm);
+@@ -514,6 +544,11 @@ impl Looper {
+     }
+ 
+     fn publish_layers(&self) {
++        self.c.undo_what.set(match self.undo {
++            Some(Undo::Recorded(k)) if !self.undone => (k + 1) as f64,
++            Some(Undo::Overdub(k)) if !self.undone => (k + 11) as f64,
++            _ => 0.0,
++        });
+         for (k, layer) in self.layers.iter().enumerate() {
+             self.c.layers[k].state.set(layer.state as f64);
+             let bars = if layer.state == EMPTY {
+@@ -656,6 +691,7 @@ impl Looper {
+             copied: 0,
+             copying: true,
+             undone: false,
++            nudged: 0.0,
+         };
+         self.undo = Some(Undo::Recorded(k));
+         self.undone = false;
+diff --git a/crates/studio-engine/src/control.rs b/crates/studio-engine/src/control.rs
+index 087ccb08..2822ac2e 100644
+--- a/crates/studio-engine/src/control.rs
++++ b/crates/studio-engine/src/control.rs
+@@ -2553,6 +2553,35 @@ impl Controls {
+         })
+     }
+ 
++    /// openDJ: pulls a note clip's starts `amount` (0 to 1) of the way to
++    /// the sixteenths, for a controller.
++    pub fn quantize_clip(&self, track: usize, scene: usize, amount: f64) -> bool {
++        self.has_clip(track, scene)
++            && self.edit_notes(track, scene, |c| {
++                let q = crate::note_edit::Quantize {
++                    amount,
++                    end: false,
++                    ..Default::default()
++                };
++                let mut all = vec![true; c.notes.len()];
++                crate::note_edit::quantize(&mut c.notes, &mut all, &q);
++            })
++    }
++
++    /// openDJ: moves a note clip's notes `beats` later (negative: earlier),
++    /// wrapping within its loop, for a controller.
++    pub fn nudge_clip(&self, track: usize, scene: usize, beats: f64) -> bool {
++        self.has_clip(track, scene)
++            && self.edit_notes(track, scene, |c| {
++                let (from, len) = (c.loop_start, c.beats.max(0.25));
++                for n in &mut c.notes {
++                    if n.start >= from && n.start < from + len {
++                        n.start = from + (n.start - from + beats).rem_euclid(len);
++                    }
++                }
++            })
++    }
++
+     pub fn quantize(&self) -> Quantize {
+         Quantize::from_index(usize::from(self.quantize.load(Ordering::Relaxed)))
+     }

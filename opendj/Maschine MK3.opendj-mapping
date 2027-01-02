@@ -3,7 +3,7 @@
   "version": 2,
   "name": "Maschine MK3",
   "author": "fastermadman",
-  "description": "New look: jog and cover for each deck on the left screen, waveforms on the right. Needs openDJ with mk3-screens.patch.",
+  "description": "What you are doing on the left screen, the decks on the right. Needs openDJ built with opendj/build-mk3.sh.",
   "device": "Maschine MK3",
   "controller": {
     "name": "Maschine MK3",
@@ -15,7 +15,7 @@
     {"file": "Maschine-MK3.js", "prefix": "MaschineMK3"}
   ],
   "lights": [
-    {"control": "screen.left", "draw": "mk3-jogs", "fps": 30},
+    {"control": "screen.left", "draw": "panel", "fps": 30},
     {"control": "screen.right", "draw": "mk3-decks", "fps": 30}
   ]
 }

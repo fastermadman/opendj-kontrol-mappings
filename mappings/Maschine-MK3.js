@@ -19,9 +19,16 @@
 //   pads 5-8           mute that layer
 //   pads 9-12          new loops are 1, 2, 4, 8 bars (SHIFT + 12: 16)
 //   pads 13-16 (top)   CAPTURE, UNDO, REDO, input (mix, mic, aux, instrument)
+//   SHIFT + pads 1, 2  UNDO, REDO (as printed; 3 and 4 do the same)
+//   SHIFT + pads 7, 8  nudge the picked layer earlier, later; hold to repeat,
+//                      both at once: back to as recorded
+//   SHIFT + pad 9      empty the picked layer
 //   ERASE + pad        empty the layer in that column (pads 1-8)
 //   knobs 1-4          level of layer 1-4
 //   PLAY / STOP        start / stop the loops
+//
+// The left screen is a page this script writes (openDJ built with
+// opendj/mk3-panel.patch): the Looper, or the browser's current track.
 //
 // HID report layout and LED colours from asutherland/ni-controllers-lib and
 // shaduzlabs/cabl (both MIT):
@@ -65,6 +72,8 @@ MaschineMK3.init = function(_id) {
     this.holding = {}; // pad -> control to let go of
     this.knobs = null;
     this.refused = 0;
+    this.nudging = {}; // pad 6 or 7 held with SHIFT -> when it next repeats
+    this.page = null;
     this.sent = {};
     this.timer = engine.beginTimer(50, () => this.refresh());
     this.refresh();
@@ -74,6 +83,9 @@ MaschineMK3.shutdown = function() {
     engine.stopTimer(this.timer);
     controller.sendOutputReport(0x80, new Array(62).fill(0), true);
     controller.sendOutputReport(0x81, new Array(41).fill(0), true);
+    if (engine.setText) {
+        engine.setText("[Panel]", "page", "");
+    }
 };
 
 MaschineMK3.incomingData = function(data, _length) {
@@ -225,6 +237,33 @@ MaschineMK3.padNumber = function(raw) {
     return (3 - (raw >> 2)) * 4 + (raw & 3);
 };
 
+MaschineMK3.nudge = function(steps) {
+    const key = "layer" + (this.layer + 1) + "_nudge";
+    engine.setValue(this.G, key, engine.getValue(this.G, key) + steps);
+};
+
+// SHIFT + a pad: the words printed on the MK3. Returns whether the pad had one.
+MaschineMK3.shiftPad = function(pad) {
+    if (pad < 4) {
+        this.hold(pad, pad % 2 === 0 ? "undo" : "redo");
+    } else if (pad === 6 || pad === 7) {
+        const other = pad === 6 ? 7 : 6;
+        if (this.nudging[other] !== undefined) {
+            engine.setValue(this.G, "layer" + (this.layer + 1) + "_nudge", 0);
+            this.nudging[other] = Infinity;
+            this.nudging[pad] = Infinity;
+        } else {
+            this.nudge(pad === 6 ? -1 : 1);
+            this.nudging[pad] = Date.now() + 400;
+        }
+    } else if (pad === 8) {
+        this.hold(pad, "layer" + (this.layer + 1) + "_clear");
+    } else {
+        return false;
+    }
+    return true;
+};
+
 MaschineMK3.padDown = function(pad) {
     if (this.mode === "sampler") {
         this.samplerPad(pad);
@@ -238,6 +277,8 @@ MaschineMK3.padDown = function(pad) {
         if (pad < 8) {
             this.hold(pad, layer + "_clear");
         }
+    } else if (this.buttons.SHIFT && this.shiftPad(pad)) {
+        return;
     } else if (pad < 4) {
         this.layer = pad;
     } else if (pad < 8) {
@@ -265,6 +306,7 @@ MaschineMK3.holdOn = function(pad, group, key) {
 };
 
 MaschineMK3.padUp = function(pad) {
+    delete this.nudging[pad];
     this.release(pad);
 };
 
@@ -330,7 +372,80 @@ MaschineMK3.samplerLight = function(pad) {
     return this.armed ? [C.RED, 0] : [C.WHITE, 0];
 };
 
+// [state, colour] by [LooperN],layerK_state.
+MaschineMK3.STATES = [["EMPTY", "555555"], ["READY", "ff4a3d"], ["REC", "ff4a3d"],
+    ["PLAYING", "34c759"], ["OVERDUB", "ffa63d"]];
+MaschineMK3.INPUTS = ["mix", "mic", "aux", "instrument"];
+
+MaschineMK3.looperPage = function() {
+    const get = (key) => engine.getValue(this.G, key);
+    const input = this.INPUTS[Math.round(get("input"))] || "input";
+    const lines = [["head", "LOOPER", "deck D · new loops: " + Math.round(get("length")) +
+        " bars · records: " + input, "ffa63d"]];
+    const bpm = get("bpm") || 120;
+    for (let k = 0; k < 4; k++) {
+        const layer = "layer" + (k + 1);
+        const state = Math.round(get(layer + "_state"));
+        const [name, colour] = this.STATES[state] || this.STATES[0];
+        let info = state === this.S.EMPTY ? "" : Math.round(get(layer + "_bars")) + " bars";
+        const ms = Math.round(get(layer + "_nudge") / 64 * 60000 / bpm);
+        if (info && ms !== 0) {
+            info += (ms > 0 ? "  +" : "  ") + ms + " ms";
+        }
+        if (get(layer + "_mute") > 0) {
+            info += "  muted";
+        }
+        lines.push(["bar", k + 1, name, info, colour, get(layer + "_volume").toFixed(2),
+            k === this.layer ? 1 : 0]);
+    }
+    const undo = Math.round(get("undo_what"));
+    lines.push(["text", 232, 15, "ffa63d", undo === 0 ? "Nothing to undo" :
+        "UNDO takes back " + (undo > 10 ? "the overdub on layer " + (undo - 10) :
+            "the recording on layer " + undo)]);
+    lines.push(["text", 258, 13, "999999", "Knobs 1-4: level   SHIFT + pad 7, 8: nudge"]);
+    return lines;
+};
+
+// The browser's track under the cursor, while nothing else is going on.
+MaschineMK3.browsePage = function() {
+    const row = engine.getText("[Browse]", "rows").split("\n").find((r) => r[0] === "1");
+    const lines = [["head", "BROWSE", "", "3d7bff"]];
+    if (row) {
+        const [, title, artist, key, bpm] = row.split("\t");
+        lines.push(["text", 128, 24, "ffffff", title]);
+        lines.push(["text", 162, 18, "999999", artist]);
+        lines.push(["text", 208, 24, "ffffff", key + (bpm ? "    " + bpm + " BPM" : "")]);
+    } else {
+        lines.push(["text", 148, 24, "ffffff", engine.getText("[Browse]", "item") || "Library"]);
+    }
+    return lines;
+};
+
+MaschineMK3.screen = function() {
+    // Only openDJ with mk3-panel.patch can be written to.
+    if (!engine.setText) {
+        return;
+    }
+    const lines = this.mode === "looper" ? this.looperPage() :
+        this.mode === "sampler" ? [["head", "SAMPLER", "pads 1-16", "ffa63d"],
+            ["text", 148, 18, "999999", "REC, then a pad records onto it"]] :
+            this.browsePage();
+    // Tabs part the fields, so none may be inside one.
+    const page = lines.map((l) => l.map((v) => String(v).replace(/[\t\n]/g, " ")).join("\t")).join("\n");
+    if (page !== this.page) {
+        this.page = page;
+        engine.setText("[Panel]", "page", page);
+    }
+};
+
 MaschineMK3.refresh = function() {
+    for (const pad in this.nudging) {
+        if (this.mode === "looper" && Date.now() >= this.nudging[pad]) {
+            this.nudge(Number(pad) === 6 ? -1 : 1);
+            this.nudging[pad] = Date.now() + 100;
+        }
+    }
+    this.screen();
     // A track loaded on deck D takes it back from the Looper.
     const on = engine.getValue(this.G, "enabled") > 0;
     if (!on && this.mode === "looper") {

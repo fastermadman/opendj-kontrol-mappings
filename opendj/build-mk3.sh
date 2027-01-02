@@ -19,9 +19,12 @@ if [ "$(cat .git/patched 2>/dev/null)" != "$stamp" ]; then
 git cat-file -e "$commit" 2>/dev/null || git fetch origin
 # This clone only holds the patched build: reset it and apply the patches again.
 git checkout -q -f "$commit"
-rm -f .git/patched crates/screens/src/mk3.rs crates/app/src/mk3_mirror.rs
+rm -f .git/patched crates/screens/src/mk3.rs crates/app/src/mk3_mirror.rs \
+    crates/screens/src/panel.rs crates/controllers/src/session.rs crates/app/src/session_script.rs
 git apply "$here/mk3-screens.patch"
 git apply "$here/sampler-record.patch"
+git apply "$here/mk3-session.patch"
+git apply "$here/mk3-panel.patch"
 echo "$stamp" > .git/patched
 fi
 cargo build --release -p opendj
