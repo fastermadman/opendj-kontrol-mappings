@@ -43,6 +43,14 @@ function start(values = {}, texts = {}) {
         tap: (name) => { button(name, true); button(name, false); },
         hit: (n) => { pad(n, true); pad(n, false); },
         turn: (steps) => { report[11] = (report[11] + steps + 16) % 16; send(); },
+        knob: (k, by) => {
+            const at = 12 + 2 * (k - 1);
+            const v = ((report[at] | (report[at + 1] << 8)) + by + 1000) % 1000;
+            report[at] = v & 255;
+            report[at + 1] = v >> 8;
+            send();
+        },
+        right: () => (texts["[Panel],right"] || "").split("\n").map((l) => l.split("\t")),
         page: () => texts["[Panel],page"].split("\n").map((l) => l.split("\t")),
         light: (name) => reports[0x80][MK3.L[name]],
         padLight: (n) => reports[0x81][25 + (3 - ((n - 1) >> 2)) * 4 + ((n - 1) & 3)],
@@ -173,4 +181,56 @@ test("the Looper still records a layer, and CHANNEL goes back and forth", () => 
     assert.strictEqual(t.page()[0][1], "HOT CUES 1-8");
     t.tap("CHANNEL");
     assert.strictEqual(t.page()[0][1], "LOOPER");
+});
+
+test("the Groove Box's knobs shape the picked sound, named on both screens", () => {
+    const t = start({"[Groove3],row_selected": 2, "[Groove3],row2_level": 1,
+        "[Groove3],pattern1_row2": 5});
+    assert.strictEqual(t.texts["[Panel],right"] || "", "");
+    t.tap("G");
+    t.knob(1, -300);
+    assert.strictEqual(t.v["[Groove3],row2_level"], 0.25);
+    t.knob(5, 150);
+    assert.strictEqual(t.v["[Groove3],row2_pan"], 0.5);
+    const foot = (page) => page.filter((l) => l[0] === "foot").map((l) => l[2]);
+    assert.deepStrictEqual(foot(t.page()), ["Level", "Pitch", "Decay", "Tone"]);
+    assert.deepStrictEqual(foot(t.right()), ["Pan", "Swing", "Vary", "Kit"]);
+    assert.deepStrictEqual(t.right().find((l) => l[1] === "Snare").slice(3), ["5", "0", "1", "0"]);
+    t.tap("EVENTS");
+    assert.strictEqual(t.texts["[Panel],right"], "", "DJ mode gives the right screen back");
+});
+
+test("A plays deck C's instrument: eight named parameters, pages, scale and chord", () => {
+    const names = {"[SessionDeck3],name": "Massive X"};
+    for (let n = 1; n <= 12; n++) {
+        names["[SessionDeck3],parameter" + n + "_name"] = "P" + n;
+    }
+    const t = start({"[SessionDeck3],scale_mode": 1}, names);
+    t.tap("A");
+    t.knob(6, 60);
+    assert.ok(Math.abs(t.v["[SessionDeck3],parameter6"] - 0.1) < 1e-9);
+    assert.strictEqual(t.right().find((l) => l[0] === "foot" && l[1] === "2")[2], "P6");
+    t.tap("ARROW_RIGHT");
+    t.tap("ARROW_RIGHT");
+    assert.strictEqual(t.v["[SessionDeck3],knob_page"], 1, "twelve parameters are two pages");
+    t.knob(1, 60);
+    assert.ok(t.v["[SessionDeck3],parameter9"] > 0);
+    t.tap("TOP1");
+    t.tap("CHORDS");
+    t.tap("TOP6");
+    assert.strictEqual(t.v["[SessionDeck3],scale_mode"], 0);
+    assert.strictEqual(t.v["[SessionDeck3],chord_mode"], 1);
+    assert.deepStrictEqual(t.wrote("[SessionDeck3]", "preset_next"), [1]);
+});
+
+test("without a Session the deck's own instrument answers, and none says so", () => {
+    const t = start({"[Channel4],live_input": 3},
+        {"[Instrument1],parameter1_name": "Cutoff", "[Instrument1],name": "Synth"});
+    t.tap("A");
+    assert.match(t.page()[0][1], /NO INSTRUMENT/);
+    t.knob(1, 60);
+    t.tap("B");
+    t.knob(1, 60);
+    assert.deepStrictEqual(t.writes.map((w) => w[0] + w[1]).filter((w) => /parameter/.test(w)),
+        ["[Instrument1]parameter1"]);
 });

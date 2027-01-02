@@ -51,7 +51,7 @@ index 243e5f6f..9329ec74 100644
                      deck_rows.set_row_data(d, info);
                  }
 diff --git a/crates/controllers/src/display.rs b/crates/controllers/src/display.rs
-index a8d62276..f53622b1 100644
+index a8d62276..27b7b8c2 100644
 --- a/crates/controllers/src/display.rs
 +++ b/crates/controllers/src/display.rs
 @@ -217,7 +217,8 @@ impl Screen {
@@ -64,12 +64,23 @@ index a8d62276..f53622b1 100644
              return (own, self.state(registry));
          }
          let control = registry.create("[Skin]", "mk3_layout", 0.0, 0.0, 2.0, Behavior::Free);
-@@ -238,8 +239,11 @@ impl Screen {
+@@ -238,8 +239,22 @@ impl Screen {
              2 => View::Mk3Jogs,
              _ => own,
          };
 -        let numbers: &[u8] = match (layout, own) {
 -            (1 | 2, View::Mk3Jogs) => &[1, 3],
++        // The right screen is the script's while it has something to show there.
++        if own == View::Mk3Decks {
++            let panel = crate::texts::text("[Panel]", "right");
++            if !panel.is_empty() {
++                let state = State {
++                    panel,
++                    ..State::default()
++                };
++                return (View::Panel, state);
++            }
++        }
 +        if view == View::Panel {
 +            return (view, self.state_of_panel());
 +        }
@@ -78,7 +89,7 @@ index a8d62276..f53622b1 100644
              (1 | 2, _) => &[2, 4],
              _ => &[1, 2, 3, 4],
          };
-@@ -261,6 +265,13 @@ impl Screen {
+@@ -261,6 +276,13 @@ impl Screen {
          (view, state)
      }
  
@@ -92,7 +103,7 @@ index a8d62276..f53622b1 100644
      /// What the view shows now.
      fn state(&mut self, registry: &ControlRegistry) -> State {
          let n = self.def.deck;
-@@ -269,6 +280,7 @@ impl Screen {
+@@ -269,6 +291,7 @@ impl Screen {
              View::Deck | View::Jog | View::Waveform => state.deck = self.deck(registry, n),
              // Built by `mk3_state`.
              View::Mk3Jogs | View::Mk3Decks => {}
@@ -100,7 +111,7 @@ index a8d62276..f53622b1 100644
              View::Fx => {
                  let unit = format!("[EffectRack1_EffectUnit{n}]");
                  state.heading = format!("FX {n}");
-@@ -394,6 +406,8 @@ impl Screen {
+@@ -394,6 +417,8 @@ impl Screen {
              loaded,
              title,
              artist: crate::texts::text(&g, "artist"),
@@ -291,10 +302,10 @@ index af4f25f4..c35e0c7a 100644
              waveform,
 diff --git a/crates/screens/src/panel.rs b/crates/screens/src/panel.rs
 new file mode 100644
-index 00000000..5f7b78b4
+index 00000000..d423d183
 --- /dev/null
 +++ b/crates/screens/src/panel.rs
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,234 @@
 +//! `panel`: a screen a controller script fills itself, with
 +//! `engine.setText("[Panel]", "page", text)`. One line a part, its fields
 +//! separated by tabs; colours are `rrggbb`. Any size, laid out for 480 x 272.
@@ -307,6 +318,12 @@ index 00000000..5f7b78b4
 +//! - `pad` number (1 to 16, bottom left first), label, colour
 +//! - `knob` number (1 to 8), name, value text, level (0..1), colour
 +//! - `text` y, size, colour, words (centred)
++//! - `foot` column (1 to 4), name, value text, level (0..1), colour, touched
++//!   (1): a knob below the screen. A page with any keeps its pads clear of them.
++//! - `lane` label, colour, steps (a bit each, 16), step playing (-1 none),
++//!   picked (1), muted (1): one row of a drum pattern
++
++//! A `buttons` line may light several: "13" is the first and third.
 +
 +use crate::canvas::{Frame, Rgb};
 +
@@ -349,6 +366,10 @@ index 00000000..5f7b78b4
 +pub(crate) fn panel(f: &mut Frame, page: &str) {
 +    let mut rows = 0i64;
 +    let mut bars = 0i64;
++    let mut lanes = 0i64;
++    let footed = page.lines().any(|l| l.starts_with("foot\t"));
++    // Pads give the foot its room.
++    let (pad_top, pad_step, pad_height) = if footed { (58, 42, 38) } else { (62, 50, 44) };
 +    for line in page.lines() {
 +        let p: Vec<&str> = line.split('\t').collect();
 +        let at = |i: usize| p.get(i).copied().unwrap_or("");
@@ -360,12 +381,12 @@ index 00000000..5f7b78b4
 +                f.text(at(1), 14.0, 48.0, 19.0, WHITE, 450.0 - note);
 +            }
 +            "buttons" => {
-+                let lit = number(at(5)) as usize;
 +                for i in 0..4usize {
 +                    if at(i + 1).is_empty() {
 +                        continue;
 +                    }
-+                    let c = if lit == i + 1 { colour(at(6), WHITE) } else { PLATE };
++                    let lit = at(5).contains(char::from(b'1' + i as u8));
++                    let c = if lit { colour(at(6), WHITE) } else { PLATE };
 +                    let x = i as i64 * 120;
 +                    f.fill(x + 2, 0, 116, 22, c);
 +                    centred(f, at(i + 1), x as f64 + 60.0, 16.0, 13.0, on(c), 112.0);
@@ -404,10 +425,11 @@ index 00000000..5f7b78b4
 +            }
 +            "pad" => {
 +                let n = (number(at(1)) as i64).clamp(1, 16) - 1;
-+                let (x, y) = (12 + (n % 4) * 117, 62 + (3 - n / 4) * 50);
++                let (x, y) = (12 + (n % 4) * 117, pad_top + (3 - n / 4) * pad_step);
 +                let c = colour(at(3), PLATE);
-+                f.fill(x, y, 111, 44, c);
-+                centred(f, at(2), (x + 55) as f64, (y + 29) as f64, 17.0, on(c), 105.0);
++                f.fill(x, y, 111, pad_height, c);
++                let base = (y + pad_height / 2 + 7) as f64;
++                centred(f, at(2), (x + 55) as f64, base, 17.0, on(c), 105.0);
 +            }
 +            "knob" => {
 +                let n = (number(at(1)) as i64).clamp(1, 8) - 1;
@@ -417,9 +439,63 @@ index 00000000..5f7b78b4
 +                f.ring(x, y, 13.0, 18.0, level, colour(at(5), WHITE), OFF);
 +                centred(f, at(3), x, y + 34.0, 13.0, WHITE, 112.0);
 +            }
++            "foot" => {
++                let x = ((number(at(1)) as i64).clamp(1, 4) - 1) * 120;
++                let c = colour(at(5), WHITE);
++                if at(6) == "1" {
++                    f.fill(x + 2, 230, 116, 42, OFF);
++                }
++                f.fill(x + 8, 232, 104, 4, PLATE);
++                let level = number(at(4)).clamp(0.0, 1.0);
++                f.fill(x + 8, 232, (104.0 * level) as i64, 4, c);
++                let mid = (x + 60) as f64;
++                centred(f, at(2), mid, 251.0, 13.0, DIM, 112.0);
++                centred(f, at(3), mid, 268.0, 15.0, WHITE, 112.0);
++            }
++            "lane" => {
++                let y = 58 + lanes * 21;
++                lanes += 1;
++                let c = colour(at(2), DIM);
++                let muted = at(6) == "1";
++                let picked = at(5) == "1";
++                if picked {
++                    f.fill(6, y - 1, 468, 20, OFF);
++                }
++                let ink = if muted {
++                    DIM
++                } else if picked {
++                    WHITE
++                } else {
++                    c
++                };
++                f.text(at(1), 12.0, (y + 14) as f64, 13.0, ink, 86.0);
++                let steps = number(at(3)) as u64;
++                let playing = number(at(4)) as i64;
++                for i in 0..16i64 {
++                    // A gap before each beat.
++                    let x = 104 + i * 22 + (i / 4) * 5;
++                    let hit = steps & (1 << i) != 0;
++                    let fill = match (hit, playing == i) {
++                        (true, true) => WHITE,
++                        (true, false) if muted => DIM,
++                        (true, false) => c,
++                        (false, true) => DIM,
++                        (false, false) => PLATE,
++                    };
++                    f.fill(x, y + 1, 19, 16, fill);
++                }
++            }
 +            "text" => {
 +                let size = (number(at(2)) as f32).clamp(8.0, 64.0);
-+                centred(f, at(4), 240.0, number(at(1)), size, colour(at(3), WHITE), 460.0);
++                centred(
++                    f,
++                    at(4),
++                    240.0,
++                    number(at(1)),
++                    size,
++                    colour(at(3), WHITE),
++                    460.0,
++                );
 +            }
 +            _ => {}
 +        }
@@ -431,8 +507,27 @@ index 00000000..5f7b78b4
 +    use crate::view::{render, State, Theme, View};
 +
 +    #[test]
++    fn feet_lanes_and_two_lit_buttons_draw() {
++        let page = "buttons\tScale\tChord\tArp\t\t13\tff0000\n\
++                    lane\tKick\t00ff00\t1\t-1\t0\t0\n\
++                    foot\t4\tCutoff\t50%\t0.5\t0000ff\t1";
++        let state = State {
++            panel: page.into(),
++            ..State::default()
++        };
++        let f = render(View::Panel, &state, 480, 272, &Theme::default());
++        let at = |x: usize, y: usize| f.pixels[y * 480 + x];
++        assert_eq!(at(5, 1), [255, 0, 0], "first button lit");
++        assert_ne!(at(125, 1), [255, 0, 0], "second not");
++        assert_eq!(at(245, 1), [255, 0, 0], "third lit");
++        assert_eq!(at(110, 65), [0, 255, 0], "the first step hits");
++        assert_eq!(at(370, 233), [0, 0, 255], "the fourth knob's level");
++    }
++
++    #[test]
 +    fn a_page_draws_and_odd_lines_are_left_out() {
-+        let page = "head\tLOOPER\tdeck D\tffa63d\nbuttons\t1 bar\t2 bars\t4 bars\t8 bars\t3\tffa63d\n\
++        let page =
++            "head\tLOOPER\tdeck D\tffa63d\nbuttons\t1 bar\t2 bars\t4 bars\t8 bars\t3\tffa63d\n\
 +                    bar\t1\tPLAYING\t4 bars\t34c759\t0.8\t1\nknob\t9\nrow\nnonsense\t1\n\
 +                    pad\t99\tC1\tzz\ntext\t240\t13\t999999\tKnobs: levels";
 +        let state = State {

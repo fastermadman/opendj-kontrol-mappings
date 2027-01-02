@@ -27,6 +27,17 @@
 //   ERASE + pad  clear sound 1-8
 //   PLAY / STOP  start / stop
 //
+// A, B (or PLUG-IN): the instrument on deck C, D. Drag it there from Jam.
+//
+//   knobs 1-8      its parameters; left and right arrows change the page
+//   buttons 1-4    scale, chord, arpeggiator on or off, its own window
+//   buttons 5, 6   previous and next preset
+//   CHORDS, NOTE REPEAT   chord, arpeggiator
+//
+// In live mode the eight knobs are named under the two screens, and the
+// right screen shows what you play instead of the decks. Touching a knob
+// marks its name. SHIFT turns finer.
+//
 // SAMPLING: the pads are openDJ's 16 sampler pads.
 //
 //   pad                play it
@@ -50,6 +61,9 @@
 //   SHIFT + pad 9      empty the picked layer
 //   ERASE + pad        empty the layer in that column (pads 1-8)
 //   knobs 1-4          level of layer 1-4
+//
+// Groove Box knobs: level, pitch, decay, tone, pan of the picked sound, then
+// swing, vary and kit.
 //   PLAY / STOP        start / stop the loops
 //
 // The left screen is a page this script writes (openDJ built with
@@ -128,6 +142,7 @@ MaschineMK3.SOUNDS = ["Kick", "Snare", "Closed hat", "Open hat", "Clap", "Rim", 
 MaschineMK3.KITS = ["Analog", "Synthetic", "Boom", "Punch", "Tin", "Dub"];
 MaschineMK3.ROW_COLORS = [1, 2, 4, 7, 9, 11, 13, 15];
 MaschineMK3.DRUM_MODES = {PAD_MODE: 1, STEP: 0, PATTERN: 2};
+MaschineMK3.CHORD_NAMES = ["Off", "Triad", "Seventh", "Power", "Mine"];
 MaschineMK3.ROLLS = ["0.125", "0.25", "0.5", "1"];
 // [LooperN],layerK_state.
 MaschineMK3.S = {EMPTY: 0, ARMED: 1, RECORDING: 2, PLAYING: 3, OVERDUBBING: 4};
@@ -155,6 +170,9 @@ MaschineMK3.init = function(_id) {
     this.pressed = new Array(16).fill(false);
     this.holding = {}; // pad (or "rec") -> what letting go does
     this.knobs = null;
+    this.instrumentDeck = 3; // The deck A, B and PLUG-IN play: C or D.
+    this.kitTurn = 0; // The kit knob's travel towards the next kit.
+    this.writtenRight = null;
     this.refused = null; // {light, until}: a group whose deck is busy.
     this.nudging = {}; // pad 6 or 7 held with SHIFT -> when it next repeats
     this.written = null;
@@ -169,6 +187,7 @@ MaschineMK3.shutdown = function() {
     controller.sendOutputReport(0x81, new Array(41).fill(0), true);
     if (engine.setText) {
         engine.setText("[Panel]", "page", "");
+        engine.setText("[Panel]", "right", "");
     }
 };
 
@@ -244,6 +263,12 @@ MaschineMK3.press = function(name) {
         this.pickLooper();
     } else if (name === "G") {
         this.pickDrums();
+    } else if (name === "A" || name === "B") {
+        this.pickInstrument(name === "A" ? 3 : 4);
+    } else if (name === "PLUGIN") {
+        this.pickInstrument(this.instrument(3) || !this.instrument(4) ? 3 : 4);
+    } else if (this.mode === "instrument" && this.instrumentPress(name)) {
+        return;
     } else if (name.length === 1) {
         this.setMode("later");
     } else if (name === "SAMPLING") {
@@ -267,7 +292,7 @@ MaschineMK3.toggle = function(group, key) {
 };
 
 MaschineMK3.isLive = function() {
-    return ["drums", "looper", "sampler", "later"].includes(this.mode);
+    return ["drums", "looper", "sampler", "instrument", "later"].includes(this.mode);
 };
 
 // A pad page: remembered for CHANNEL, and the list makes way for it.
@@ -548,21 +573,142 @@ MaschineMK3.samplerPad = function(pad) {
     }
 };
 
+// --- The instrument --------------------------------------------------------
+
+// The group of the instrument on deck n: a deck's own, or the Session track
+// the deck plays. Null without one.
+MaschineMK3.instrument = function(n) {
+    const slot = {3: 1, 12: 2, 13: 3, 14: 4}[Math.round(engine.getValue("[Channel" + n + "]", "live_input"))];
+    const group = slot ? "[Instrument" + slot + "]" : "[SessionDeck" + n + "]";
+    return engine.getText(group, "parameter1_name") || (slot && engine.getText(group, "name")) ?
+        group : null;
+};
+
+MaschineMK3.pickInstrument = function(n) {
+    this.instrumentDeck = n;
+    this.setMode("instrument");
+};
+
+// A button on the instrument's page. Returns whether it was one.
+MaschineMK3.instrumentPress = function(name) {
+    const g = this.instrument(this.instrumentDeck);
+    const what = {TOP1: "scale_mode", TOP2: "chord_mode", CHORDS: "chord_mode",
+        TOP3: "arp", NOTE_REPEAT: "arp", TOP4: "show_editor", TOP5: "preset_prev",
+        TOP6: "preset_next", ARROW_LEFT: "page", ARROW_RIGHT: "page"}[name];
+    if (!what) {
+        return false;
+    }
+    if (!g) {
+        return true;
+    }
+    if (what === "page") {
+        const pages = Math.max(1, Math.ceil(this.parameterCount(g) / 8));
+        const page = Math.round(engine.getValue(g, "knob_page")) + (name === "ARROW_LEFT" ? -1 : 1);
+        engine.setValue(g, "knob_page", Math.max(0, Math.min(pages - 1, page)));
+    } else if (what === "chord_mode") {
+        engine.setValue(g, what, (Math.round(engine.getValue(g, what)) + 1) % this.CHORD_NAMES.length);
+    } else if (what === "preset_prev" || what === "preset_next") {
+        engine.setValue(g, what, 1);
+    } else {
+        this.toggle(g, what);
+    }
+    return true;
+};
+
+MaschineMK3.parameterCount = function(g) {
+    let n = 0;
+    while (n < 32 && engine.getText(g, "parameter" + (n + 1) + "_name")) {
+        n++;
+    }
+    return n;
+};
+
+// --- The eight knobs -------------------------------------------------------
+
+// What knob k (0-7) turns now: {group, key, min, max, name, text, colour},
+// or null.
+MaschineMK3.knob = function(k) {
+    const percent = (v) => Math.round(v * 100) + "%";
+    const sides = (v) => Math.abs(v) < 0.005 ? "C" : (v < 0 ? "L " : "R ") + Math.round(Math.abs(v) * 100);
+    const make = (group, key, min, max, name, text, colour) =>
+        ({group: group, key: key, min: min, max: max, name: name, text: text, colour: colour});
+    if (this.mode === "looper") {
+        return k < 4 ? make(this.G, "layer" + (k + 1) + "_volume", 0, 1, "Layer " + (k + 1),
+            percent, "ffa63d") : null;
+    }
+    if (this.mode === "drums") {
+        const row = Math.round(engine.getValue(this.GROOVE, "row_selected")) - 1;
+        const colour = this.HEX[this.ROW_COLORS[row]] || "ffa63d";
+        const sound = (key, min, max, name, text) =>
+            make(this.GROOVE, "row" + (row + 1) + "_" + key, min, max, name, text, colour);
+        return [
+            sound("level", 0, 1.5, "Level", percent),
+            sound("pitch", -12, 12, "Pitch", (v) => (v > 0 ? "+" : "") + v.toFixed(1) + " st"),
+            sound("decay", 0, 1, "Decay", percent),
+            sound("tone", -1, 1, "Tone", (v) => (v > 0 ? "+" : "") + Math.round(v * 100)),
+            sound("pan", -1, 1, "Pan", sides),
+            make(this.GROOVE, "swing", 0, 0.75, "Swing", percent, "ffa63d"),
+            make(this.GROOVE, "vary", 0, 1, "Vary", percent, "ffa63d"),
+            make(this.GROOVE, "kit", 0, this.KITS.length - 1, "Kit",
+                (v) => this.KITS[Math.round(v)] || "", "ffa63d"),
+        ][k];
+    }
+    if (this.mode === "instrument") {
+        const g = this.instrument(this.instrumentDeck);
+        if (!g) {
+            return null;
+        }
+        const n = Math.round(engine.getValue(g, "knob_page")) * 8 + k + 1;
+        const name = engine.getText(g, "parameter" + n + "_name");
+        return name ? make(g, "parameter" + n, 0, 1, name, percent,
+            this.HEX[this.DECK_COLORS[this.instrumentDeck - 1]]) : null;
+    }
+    return null;
+};
+
 MaschineMK3.onKnobs = function(data) {
-    const now = [0, 1, 2, 3].map((k) => data[12 + 2 * k] | (data[13 + 2 * k] << 8));
+    const now = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => data[12 + 2 * k] | (data[13 + 2 * k] << 8));
     const before = this.knobs;
     this.knobs = now;
-    if (!before || this.mode !== "looper") {
+    if (!before) {
         return;
     }
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 8; k++) {
         let d = now[k] - before[k];
         d -= Math.round(d / 1000) * 1000;
-        if (d !== 0) {
-            const key = "layer" + (k + 1) + "_volume";
-            engine.setValue(this.G, key, Math.max(0, Math.min(1, engine.getValue(this.G, key) + d / (this.buttons.SHIFT ? 2400 : 600))));
+        const knob = d !== 0 && this.knob(k);
+        if (!knob) {
+            continue;
+        }
+        if (knob.key === "kit") {
+            this.kitTurn += d;
+            const steps = Math.trunc(this.kitTurn / 80);
+            if (!steps) {
+                continue;
+            }
+            this.kitTurn -= steps * 80;
+            d = steps;
+        } else {
+            d *= (knob.max - knob.min) / (this.buttons.SHIFT ? 2400 : 600);
+        }
+        engine.setValue(knob.group, knob.key,
+            Math.max(knob.min, Math.min(knob.max, engine.getValue(knob.group, knob.key) + d)));
+    }
+};
+
+// The names and values of knobs first+1 to first+4, along a screen's foot.
+MaschineMK3.foot = function(first) {
+    const lines = [];
+    for (let i = 0; i < 4; i++) {
+        const knob = this.knob(first + i);
+        if (knob) {
+            const value = engine.getValue(knob.group, knob.key);
+            lines.push(["foot", i + 1, knob.name, knob.text(value),
+                ((value - knob.min) / (knob.max - knob.min)).toFixed(3), knob.colour,
+                this.buttons["TOUCH" + (first + i + 1)] ? 1 : 0]);
         }
     }
+    return lines;
 };
 
 MaschineMK3.onPads = function(data) {
@@ -766,10 +912,9 @@ MaschineMK3.looperPage = function() {
             k === this.layer ? 1 : 0]);
     }
     const undo = Math.round(get("undo_what"));
-    lines.push(["text", 232, 15, "ffa63d", undo === 0 ? "Nothing to undo" :
+    lines.push(["text", 226, 13, "ffa63d", undo === 0 ? "Nothing to undo" :
         "UNDO takes back " + (undo > 10 ? "the overdub on layer " + (undo - 10) :
             "the recording on layer " + undo)]);
-    lines.push(["text", 258, 13, "999999", "Knobs 1-4: level   SHIFT + pad 7, 8: nudge"]);
     return lines;
 };
 
@@ -894,7 +1039,7 @@ MaschineMK3.drumsPage = function() {
     const row = Math.round(get("row_selected")) - 1;
     const kit = this.KITS[Math.round(get("kit"))] || "";
     const lines = [["head", "GROOVE BOX  " + ["STEPS", "PLAY", "GROOVES"][mode],
-        "deck C · " + kit + " kit · groove " + "ABCD"[Math.round(get("groove"))] +
+        this.SOUNDS[row] + " · " + kit + " kit · groove " + "ABCD"[Math.round(get("groove"))] +
         (get("record") > 0 ? " · REC" : ""), "ffa63d"]];
     const hex = (pad) => {
         const [color, bright] = this.drumLight(pad);
@@ -902,8 +1047,7 @@ MaschineMK3.drumsPage = function() {
     };
     if (this.buttons.SELECT) {
         return this.pads16(lines, (pad) => pad < 8 ?
-            [this.SOUNDS[pad], this.HEX[this.ROW_COLORS[pad]]] : ["", 0])
-            .concat([["text", 270, 13, "999999", "Sound: " + this.SOUNDS[row]]]);
+            [this.SOUNDS[pad], this.HEX[this.ROW_COLORS[pad]]] : ["", 0]);
     }
     return this.pads16(lines, (pad) => {
         if (mode === 0) {
@@ -915,8 +1059,7 @@ MaschineMK3.drumsPage = function() {
         }
         return [pad < 4 ? "Groove " + "ABCD"[pad] : pad < 8 ? this.KITS[pad - 4] :
             "Ready " + (pad - 7), hex(pad)];
-    }).concat(mode === 0 ? [["text", 270, 13, "999999",
-        "Sound: " + this.SOUNDS[row] + " · SELECT + pad changes it"]] : []);
+    });
 };
 
 MaschineMK3.jobPage = function() {
@@ -928,6 +1071,68 @@ MaschineMK3.jobPage = function() {
     ["text", 160, 32, "ffffff", this.job === "key" ?
         (shift > 0 ? "+" : "") + shift + " semitones" : "earlier  <  >  later"],
     ["text", 210, 15, "999999", this.job === "key" ? "Push: back to the track's key" : ""]];
+};
+
+MaschineMK3.instrumentPage = function() {
+    const n = this.instrumentDeck;
+    const g = this.instrument(n);
+    if (!g) {
+        return [["head", "NO INSTRUMENT", "deck " + this.LETTERS[n - 1], "999999"],
+            ["text", 130, 18, "ffffff", "Drag one from Jam onto deck " + this.LETTERS[n - 1]],
+            ["text", 170, 15, "999999", "A: deck C    B: deck D"]];
+    }
+    const scale = Math.round(engine.getValue(g, "scale_mode"));
+    const chord = Math.round(engine.getValue(g, "chord_mode"));
+    const arp = engine.getValue(g, "arp") > 0;
+    const colour = this.HEX[this.DECK_COLORS[n - 1]];
+    return [["buttons", "Scale " + ["off", "auto", "pick"][scale], "Chord " +
+        (this.CHORD_NAMES[chord] || "").toLowerCase(), "Arp " + (arp ? "on" : "off"), "Window",
+    (scale ? "1" : "") + (chord ? "2" : "") + (arp ? "3" : "") || 0, colour],
+    ["head", engine.getText(g, "name") || "Instrument", "deck " + this.LETTERS[n - 1], colour],
+    ["text", 128, 30, "ffffff", engine.getText(g, "preset") || "No preset"]];
+};
+
+MaschineMK3.pageText = function() {
+    const g = this.instrument(this.instrumentDeck);
+    return g ? "page " + (Math.round(engine.getValue(g, "knob_page")) + 1) + " of " +
+        Math.max(1, Math.ceil(this.parameterCount(g) / 8)) + " · left and right arrows" : "";
+};
+
+// The right screen in live mode; none in DJ mode, where the decks show.
+MaschineMK3.rightPage = function() {
+    if (!this.isLive()) {
+        return [];
+    }
+    let lines;
+    if (this.mode === "drums") {
+        lines = this.patternLines();
+    } else if (this.mode === "instrument") {
+        lines = [["buttons", "Preset <", "Preset >", "", "", 0, "999999"],
+            ["head", "PARAMETERS", this.pageText(), this.HEX[this.DECK_COLORS[this.instrumentDeck - 1]]]];
+    } else if (this.mode === "looper") {
+        lines = [["head", "LOOPER", "deck D", "ffa63d"],
+            ["text", 130, 15, "999999", "SHIFT + pad 7, 8: nudge the picked layer"]];
+    } else if (this.mode === "sampler") {
+        lines = [["head", "SAMPLER", "", "ffa63d"]];
+    } else {
+        lines = [["head", "LIVE", "", "34c759"]];
+    }
+    return lines.concat(this.foot(4));
+};
+
+// The groove on screen, a lane a sound.
+MaschineMK3.patternLines = function() {
+    const get = (key) => engine.getValue(this.GROOVE, key);
+    const groove = Math.round(get("groove"));
+    const picked = Math.round(get("row_selected")) - 1;
+    const step = groove === Math.round(get("groove_playing")) ? Math.round(get("position")) : -1;
+    const lines = [["head", "GROOVE " + "ABCD"[groove], "", "ffa63d"]];
+    for (let row = 0; row < 8; row++) {
+        lines.push(["lane", this.SOUNDS[row], this.HEX[this.ROW_COLORS[row]],
+            get("pattern" + (groove + 1) + "_row" + (row + 1)), step, row === picked ? 1 : 0,
+            get("row" + (row + 1) + "_mute") > 0 ? 1 : 0]);
+    }
+    return lines;
 };
 
 MaschineMK3.page = function() {
@@ -948,11 +1153,12 @@ MaschineMK3.page = function() {
     case "rolls": return this.rollsPage();
     case "drums": return this.drumsPage();
     case "looper": return this.looperPage();
+    case "instrument": return this.instrumentPage();
     case "sampler": return [["head", "SAMPLER", "pads 1-16", "ffa63d"],
         ["text", 148, 18, "999999", "REC, then a pad records onto it"]];
     default: return [["head", "LIVE", "", "34c759"],
         ["text", 148, 18, "999999", "G: Groove Box    H: Looper"],
-        ["text", 190, 15, "999999", "Instruments come after your test"]];
+        ["text", 190, 15, "999999", "A, B: the instrument on deck C, D"]];
     }
 };
 
@@ -962,10 +1168,18 @@ MaschineMK3.screen = function() {
         return;
     }
     // Tabs part the fields, so none may be inside one.
-    const page = this.page().map((l) => l.map((v) => String(v).replace(/[\t\n]/g, " ")).join("\t")).join("\n");
+    const join = (lines) => lines.map((l) => l.map((v) => String(v).replace(/[\t\n]/g, " ")).join("\t")).join("\n");
+    const live = this.isLive() && !this.job && !this.showsBrowser() &&
+        !(this.flash && Date.now() < this.flash.until);
+    const page = join(this.page().concat(live ? this.foot(0) : []));
     if (page !== this.written) {
         this.written = page;
         engine.setText("[Panel]", "page", page);
+    }
+    const right = join(this.rightPage());
+    if (right !== this.writtenRight) {
+        this.writtenRight = right;
+        engine.setText("[Panel]", "right", right);
     }
 };
 
@@ -1034,6 +1248,25 @@ MaschineMK3.lights = function() {
         out[this.refused.light] = C.RED * 4 + 3;
     }
     colour("SAMPLING", C.WHITE, this.mode === "sampler" ? 3 : 0);
+    if (this.mode === "instrument") {
+        colour(this.instrumentDeck === 3 ? "GROUP_A" : "GROUP_B",
+            this.DECK_COLORS[this.instrumentDeck - 1], 3);
+        const g = this.instrument(this.instrumentDeck);
+        lit("PLUGIN", true);
+        if (g && !this.showsBrowser()) {
+            const on = (key) => engine.getValue(g, key) > 0;
+            lit("TOP1", on("scale_mode"));
+            lit("TOP2", on("chord_mode"));
+            lit("CHORDS", on("chord_mode"));
+            lit("TOP3", on("arp"));
+            lit("NOTE_REPEAT", on("arp"));
+            lit("TOP4", false);
+            lit("TOP5", false);
+            lit("TOP6", false);
+            lit("ARROW_LEFT", false);
+            lit("ARROW_RIGHT", false);
+        }
+    }
     lit("CHANNEL", this.isLive());
     lit("BROWSER", this.showsBrowser());
     lit("EVENTS", this.mode === "cues");

@@ -219,6 +219,24 @@ and with `sh opendj/build-mk3.sh`. Not yet tried on the unit.
 Loops follow the tempo but change pitch with it: openDJ's looper has no key
 lock yet.
 
+## Maschine MK3 knobs and instruments
+
+Needs `sh opendj/build-mk3.sh`. Not yet tried on the unit. In live mode the
+eight knobs are named, with their values, along the foot of the two screens, and
+the right screen gives up the decks. Touching a knob marks its name; SHIFT turns
+finer.
+
+| Mode | Knobs |
+|---|---|
+| Group G, Groove Box | Level, pitch, decay, tone, pan of the picked sound; swing, vary, kit |
+| Group A or B, instrument on deck C or D | Eight of its parameters; left and right arrows change the page |
+| Group H, Looper | Knobs 1-4: level of layer 1-4 |
+
+For an instrument, drag it from Jam onto the deck first. Buttons above the left
+screen switch scale, chord and arpeggiator and open the instrument's window;
+the two after them step through presets. CHORDS and NOTE REPEAT also work. The
+pads don't play the instrument yet.
+
 ## Maschine MK3 sampling (SAMPLING button)
 
 The pads become openDJ's 16 sampler pads. Playing and erasing work with any
