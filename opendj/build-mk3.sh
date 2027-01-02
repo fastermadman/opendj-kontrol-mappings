@@ -12,11 +12,17 @@ for tool in git cargo cmake; do
 done
 [ -d "$src" ] || git clone https://github.com/openwave-studio/opendj.git "$src"
 cd "$src"
+# Patch again only when a patch or the commit changed: touching the sources
+# makes the build compile them again, so a change to a script alone is quick.
+stamp="$commit $(cat "$here"/*.patch | cksum)"
+if [ "$(cat .git/patched 2>/dev/null)" != "$stamp" ]; then
 git cat-file -e "$commit" 2>/dev/null || git fetch origin
 # This clone only holds the patched build: reset it and apply the patches again.
 git checkout -q -f "$commit"
-rm -f crates/screens/src/mk3.rs crates/app/src/mk3_mirror.rs
+rm -f .git/patched crates/screens/src/mk3.rs crates/app/src/mk3_mirror.rs
 git apply "$here/mk3-screens.patch"
 git apply "$here/sampler-record.patch"
+echo "$stamp" > .git/patched
+fi
 cargo build --release -p opendj
 OPENDJ_SMART_CUES=1 OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh" "$@"

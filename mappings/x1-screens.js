@@ -45,7 +45,7 @@ TraktorX1MK3.fxScreen = function(side) {
     var tempo = this.tempo[side];
     if (tempo && this.ticks < tempo.until) {
         var at = this.tempoKnob(tempo.deck, engine.getParameter(tempo.deck, "rate"));
-        return NIScreens.big("TEMPO", this.percent(tempo.deck),
+        return NIScreens.big("TEMPO", NIScreens.percent(tempo.deck),
             NIScreens.pick(this.knobs[side][0], at), frame);
     }
     var touched = this.touched[side];
@@ -58,13 +58,6 @@ TraktorX1MK3.fxScreen = function(side) {
         NIScreens.fader(buf, r * 16, rows[r][0], rows[r][1], rows[r][2], pick(r), frame, rows[r][3]);
     }
     return buf;
-};
-
-// The tempo change in percent, as openDJ's pitch fader gives it.
-TraktorX1MK3.percent = function(deck) {
-    var percent = engine.getValue(deck, "rate") * engine.getValue(deck, "rateRange") * 100
-        * (engine.getValue(deck, "rate_dir") < 0 ? -1 : 1);
-    return (percent > 0.05 ? "+" : "") + (Math.abs(percent) < 0.05 ? 0 : percent).toFixed(1) + "%";
 };
 
 // A name for the small font, which has only plain letters.
@@ -160,7 +153,7 @@ TraktorX1MK3.deckScreen = function(side) {
     NIScreens.text(buf, 40, 19, "5x8", this.plain(engine.getText(deck, "artist")).slice(0, 17));
     // The tempo change under the deck letter; from 10% up without the decimal,
     // to stay clear of the artist.
-    var percent = this.percent(deck);
+    var percent = NIScreens.percent(deck);
     if (percent.length > 5) {
         percent = (parseFloat(percent) > 0 ? "+" : "") + Math.round(parseFloat(percent)) + "%";
     }

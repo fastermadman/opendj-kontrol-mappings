@@ -11,9 +11,11 @@
 //
 // Recording needs openDJ built with opendj/sampler-record.patch.
 //
-// Group H: the pads are the Looper's.
+// Group H: the pads are the Looper's, played like a loopstation: pick a layer,
+// then REC. REC records on the next bar for the chosen length and plays; REC
+// again overdubs, and once more stops overdubbing.
 //
-//   pads 1-4 (bottom)  layer 1-4: record, overdub, play
+//   pads 1-4 (bottom)  pick layer 1-4
 //   pads 5-8           mute that layer
 //   pads 9-12          new loops are 1, 2, 4, 8 bars (SHIFT + 12: 16)
 //   pads 13-16 (top)   CAPTURE, UNDO, REDO, input (mix, mic, aux, instrument)
@@ -57,6 +59,7 @@ MaschineMK3.init = function(_id) {
     this.mode = null; // "looper" or "sampler": whose the pads are.
     this.armed = false; // REC pressed: the next pad records.
     this.recording = null; // The sampler pad recording.
+    this.layer = 0; // The Looper layer REC works on, 0-3.
     this.buttons = {};
     this.pressed = new Array(16).fill(false);
     this.holding = {}; // pad -> control to let go of
@@ -91,6 +94,8 @@ MaschineMK3.onButtons = function(data) {
             this.buttons[name] = down;
             if (down) {
                 this.press(name);
+            } else if (name === "REC" && this.holding.rec) {
+                this.release("rec");
             }
         }
     }
@@ -110,6 +115,8 @@ MaschineMK3.press = function(name) {
         this.mode = "sampler";
     } else if (this.mode === "sampler" && name === "REC") {
         this.pressRec();
+    } else if (this.mode === "looper" && name === "REC") {
+        this.hold("rec", "layer" + (this.layer + 1) + "_tap");
     } else if (this.mode === "looper" && name === "PLAY") {
         engine.setValue(this.CH, "play", engine.getValue(this.CH, "play") > 0 ? 0 : 1);
     } else if (this.mode === "looper" && name === "STOP") {
@@ -232,7 +239,7 @@ MaschineMK3.padDown = function(pad) {
             this.hold(pad, layer + "_clear");
         }
     } else if (pad < 4) {
-        this.hold(pad, layer + "_tap");
+        this.layer = pad;
     } else if (pad < 8) {
         const key = layer + "_mute";
         engine.setValue(this.G, key, engine.getValue(this.G, key) > 0 ? 0 : 1);
@@ -258,6 +265,10 @@ MaschineMK3.holdOn = function(pad, group, key) {
 };
 
 MaschineMK3.padUp = function(pad) {
+    this.release(pad);
+};
+
+MaschineMK3.release = function(pad) {
     if (this.holding[pad]) {
         engine.setValue(this.holding[pad][0], this.holding[pad][1], 0);
         delete this.holding[pad];
@@ -273,13 +284,15 @@ MaschineMK3.padLight = function(pad) {
     const blink = Date.now() % 400 < 200;
     const lit = (color, on) => [color, on || this.pressed[pad] ? 3 : 0];
     if (pad < 4) {
+        // The layer REC works on stays bright.
+        const picked = pad === this.layer;
         switch (Math.round(get(layer + "_state"))) {
         case S.ARMED: return [C.RED, blink ? 3 : 0];
         case S.RECORDING: return [C.RED, 3];
         case S.OVERDUBBING: return [C.ORANGE, 3];
         // Flashes at the top of the loop.
-        case S.PLAYING: return [C.GREEN, get(layer + "_position") < 0.08 ? 3 : 1];
-        default: return lit(C.WHITE, false);
+        case S.PLAYING: return [C.GREEN, picked || get(layer + "_position") < 0.08 ? 3 : 0];
+        default: return lit(C.WHITE, picked);
         }
     }
     if (pad < 8) {
@@ -347,6 +360,9 @@ MaschineMK3.refresh = function() {
         buttons[this.L.ERASE] = this.buttons.ERASE ? this.LIGHT.ON : this.LIGHT.DIM;
         buttons[this.L.PLAY] = playing ? this.LIGHT.ON : this.LIGHT.DIM;
         buttons[this.L.STOP] = this.LIGHT.DIM;
+        const state = Math.round(engine.getValue(this.G, "layer" + (this.layer + 1) + "_state"));
+        buttons[this.L.REC] = state === this.S.EMPTY || state === this.S.PLAYING ?
+            this.LIGHT.DIM : this.LIGHT.ON;
         for (let raw = 0; raw < 16; raw++) {
             const [color, bright] = this.padLight(this.padNumber(raw));
             pads[25 + raw] = color === 0 ? 0 : color * 4 + bright;

@@ -15,7 +15,7 @@
     {"file": "Maschine-MK3.js", "prefix": "MaschineMK3"}
   ],
   "lights": [
-    {"control": "screen.left", "draw": "mk3-jogs", "fps": 15},
-    {"control": "screen.right", "draw": "mk3-decks", "fps": 15}
+    {"control": "screen.left", "draw": "mk3-jogs", "fps": 30},
+    {"control": "screen.right", "draw": "mk3-decks", "fps": 30}
   ]
 }

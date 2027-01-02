@@ -176,11 +176,20 @@ NIScreens.titled = function(title, value) {
     return buf;
 };
 
-// Beats across a deck's waveform: as much of the track as openDJ's zoom shows
-// (10 s at step 8, each step out 1.33 times more), else 4.
+// The tempo change in percent, as openDJ's pitch fader gives it.
+NIScreens.percent = function(deck) {
+    var percent = engine.getValue(deck, "rate") * engine.getValue(deck, "rateRange") * 100
+        * (engine.getValue(deck, "rate_dir") < 0 ? -1 : 1);
+    return (percent > 0.05 ? "+" : "") + (Math.abs(percent) < 0.05 ? 0 : percent).toFixed(1) + "%";
+};
+
+// Beats across a deck's waveform: they follow openDJ's zoom, showing ZOOM of
+// the time its large waveform does (which is 10 s at step 8, each step out
+// 1.33 times more), else 4.
+NIScreens.ZOOM = 0.5;
 NIScreens.span = function(deck) {
     var level = engine.getValue(deck, "waveform_zoom");
-    var seconds = 10 * Math.pow(1.3338821889262567, 8 - level);
+    var seconds = this.ZOOM * 10 * Math.pow(1.3338821889262567, 8 - level);
     return level ? seconds * (NILights.bpm(deck) || 120) / 60 : 4;
 };
 

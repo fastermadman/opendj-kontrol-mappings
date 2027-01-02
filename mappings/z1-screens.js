@@ -4,8 +4,9 @@
 // effects, deck B or D. FX 1-4 pick a Mixer FX and pressed again go back to the
 // filter; holding 1 picks Pitch and holding 2 Jet. With a side's FX ON held,
 // they set that channel only; FX ON alone still switches the filter effect.
-// FILTER and FX ON: tap to switch, or hold to have the effect only while held.
-// FILTER held while the Beat FX is on switches every effect off.
+// FX ON: tap to switch, or hold to have the effect only while held.
+// FILTER is the Beat FX, on only while held. Held while the Beat FX was already
+// switched on in openDJ, it switches every effect off.
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -179,7 +180,8 @@ TraktorZ1MK2.filterText = function(side) {
     return (percent === 0 ? "" : v > 0 ? "+" : "-") + percent + "%";
 };
 
-// At rest: the master tempo and key, the Mixer FX in use, and the Beat FX under it.
+// At rest: the master tempo and key, the Mixer FX in use, and under them the
+// Beat FX between each deck's tempo change.
 TraktorZ1MK2.middleScreen = function() {
     if (this.middle && this.ticks < this.middle.until) {
         return NIScreens.titled(this.middle.title, this.middle.value);
@@ -209,7 +211,19 @@ TraktorZ1MK2.middleScreen = function() {
     NIScreens.centre(buf, 64, 32, "5x8", fx);
     var on = engine.getValue(this.BEAT_FX, "enabled");
     NIScreens.box(buf, 0, 44, 128, on ? 20 : 1);
-    NIScreens.centre(buf, 64, 46, "8x16", NIScreens.effectName(this.BEAT_FX).slice(0, 16), on ? 0 : 1);
+    var ink = on ? 0 : 1;
+    var effect = NIScreens.effectName(this.BEAT_FX);
+    if (effect.length <= 7) {
+        NIScreens.centre(buf, 64, 46, "8x16", effect, ink);
+    } else {
+        NIScreens.centre(buf, 64, 50, "5x8", effect.slice(0, 12), ink);
+    }
+    var pitch = [0, 1].map(function(side) {
+        var deck = TraktorZ1MK2.deck(side);
+        return engine.getValue(deck, "track_loaded") ? NIScreens.percent(deck) : "";
+    });
+    NIScreens.text(buf, 1, 50, "5x8", pitch[0], ink);
+    NIScreens.text(buf, 127 - NIScreens.width("5x8", pitch[1]), 50, "5x8", pitch[1], ink);
     return buf;
 };
 
@@ -303,6 +317,23 @@ TraktorZ1MK2.tick = function() {
     NIScreens.show(this.sent, 2, this.sideScreen(1));
 };
 
+// openDJ's soft takeover remembers where a knob last was for each control. On
+// coming back to a deck that memory is old and the control would jump.
+TraktorZ1MK2.forgetPickup = function() {
+    for (var d = 1; d <= 4; d++) {
+        var deck = "[Channel" + d + "]";
+        engine.softTakeoverIgnoreNextValue(deck, "pregain");
+        engine.softTakeoverIgnoreNextValue(deck, "volume");
+        engine.softTakeoverIgnoreNextValue("[QuickEffectRack1_" + deck + "]", "super1");
+        for (var p = 1; p <= 3; p++) {
+            engine.softTakeoverIgnoreNextValue("[EqualizerRack1_" + deck + "_Effect1]", "parameter" + p);
+        }
+        for (var s = 1; s <= 4; s++) {
+            engine.softTakeoverIgnoreNextValue("[Channel" + d + "_Stem" + s + "]", "volume");
+        }
+    }
+};
+
 (function() {
     var init = TraktorZ1MK2.init;
     var shutdown = TraktorZ1MK2.shutdown;
@@ -335,6 +366,8 @@ TraktorZ1MK2.tick = function() {
         this.buttons = [0, 0];
         this.knobs = [[], []];
         init.apply(this, arguments);
+        engine.softTakeover("[Master]", "headMix", true);
+        engine.softTakeover("[Master]", "headGain", true);
         // Start from where the knobs are now.
         var now = new Uint8Array(controller.getInputReport(0x01));
         if (now.length >= 34) {
@@ -394,11 +427,14 @@ TraktorZ1MK2.tick = function() {
         // FX ON, FILTER and FX 1-4 are handled here, not by openDJ's script.
         copy[1] &= ~0xE0;
         copy[2] &= ~0x0F;
+        var before = {cd: this.cd, stems: this.stems.join()};
         incoming.call(this, copy);
 
         if (down(b2, was[1], 0x08)) {
             this.filterHeld = this.ticks;
             this.beatFx = NILights.pressEffect(this.BEAT_FX);
+            // Momentary: letting go always turns it off.
+            this.beatFx.at = 0;
             this.showBeatFx();
         } else if (!(b2 & 0x08) && this.filterHeld !== null) {
             this.filterHeld = null;
@@ -425,6 +461,11 @@ TraktorZ1MK2.tick = function() {
             } else if (!(fx[n][0] & fx[n][2]) && (fx[n][1] & fx[n][2])) {
                 this.fxUp(n);
             }
+        }
+
+        // The knobs now move other things: each is picked up where it is.
+        if (this.cd !== before.cd || this.stems.join() !== before.stems) {
+            this.forgetPickup();
         }
 
         var knobs = this.readKnobs(copy);

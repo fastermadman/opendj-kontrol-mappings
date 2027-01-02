@@ -132,14 +132,15 @@ Knobs, faders, CUE, EQ/STEMS and the deck switch work as in openDJ. Changed:
 | Hold FX 1 or FX 2 | Pitch or Jet |
 | FX ON held + FX 1 to 4 | Pick the effect for that channel only |
 | FX ON | That channel's filter effect: tap to switch, or hold to have it only while held |
-| FILTER | Beat FX: tap to switch, or hold to have it only while held. Held while the Beat FX is on, it switches every effect off |
+| FILTER | Beat FX, only while held. Held while the Beat FX was already switched on in openDJ, it switches every effect off |
 
-- **Side screens:** progress, the deck's waveform (one bar), then key (with a
+- **Side screens:** progress, the deck's waveform (following openDJ's zoom, at twice the size), then key (with a
   key shift raised beside it), the countdown when one is coming, and time left.
   Turn a knob and its first letter and amount (H 45%) take the countdown's
   place. Cutting a band shrinks it in
   the waveform. In STEMS mode, or with no track, you see faders instead.
-- **Middle screen:** the master tempo, the Mixer FX in use and the Beat FX.
+- **Middle screen:** the master tempo and key, each deck's key, the Mixer FX in
+  use, and the Beat FX between each deck's tempo change.
 - **Lights:** the under-lights follow the kick and hats in the key colour. They
   respond to the EQ, dim when the fader is down and turn white on clipping.
   Buttons take the deck or effect colour.
@@ -194,13 +195,17 @@ animation.
 
 ## Maschine MK3 looper (Group H)
 
-openDJ's Looper deck on deck D, played from the pads. Works with `sh run.sh`
+openDJ's Looper deck on deck D, played from the pads like a loopstation: pick
+the length (pads 9-12), pick a layer (pads 1-4), press REC. It records from the
+next bar for that length and plays. REC again overdubs; once more stops
+overdubbing. Works with `sh run.sh`
 and with `sh opendj/build-mk3.sh`. Not yet tried on the unit.
 
 | Control | Job |
 |---|---|
 | Group H | Pick the looper (refused while deck D plays a track) |
-| Pads 1-4 (bottom) | Layer 1-4: record on the next bar, overdub, play |
+| Pads 1-4 (bottom) | Pick layer 1-4 (stays bright) |
+| REC | On the picked layer: record, then play; again: overdub on or off |
 | Pads 5-8 | Mute that layer |
 | Pads 9-12 | New loops are 1, 2, 4 or 8 bars (SHIFT + 12: 16) |
 | Pads 13-16 | Capture the last bars, undo, redo, input (mix, mic, aux, instrument) |
@@ -231,7 +236,10 @@ that was chosen when you recorded.
 
 openDJ's own screen views are fixed, so this needs openDJ built from source with
 `opendj/mk3-screens.patch`: a jog over the cover with an overview and phrase
-blocks per deck on the left (2 x 2 with three or four), the playing decks' waveforms on the right. Quit
+blocks per deck on the left (2 x 2 with three or four), the playing decks' waveforms on the right.
+The waveforms are openDJ's own, so they follow its waveform settings. They are drawn
+ahead by the measured delay; if they still trail or lead, start with
+`OPENDJ_MK3_OFFSET_MS=100` (or `-100`) in front of the command. Quit
 openDJ first, then:
 
     sh opendj/build-mk3.sh

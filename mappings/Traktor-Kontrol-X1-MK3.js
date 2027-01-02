@@ -103,6 +103,25 @@ TraktorX1MK3.init = function() {
     this.lightTimer = engine.beginTimer(20, function() { TraktorX1MK3.lightAll(); });
 };
 
+// openDJ's soft takeover remembers where a knob last was for each control. On
+// coming back to a deck or unit that memory is old and the control would jump.
+TraktorX1MK3.forgetPickup = function() {
+    for (var u = 1; u <= 4; u++) {
+        engine.softTakeoverIgnoreNextValue("[EffectRack1_EffectUnit" + u + "]", "mix");
+        for (var e = 1; e <= 3; e++) {
+            engine.softTakeoverIgnoreNextValue("[EffectRack1_EffectUnit" + u + "_Effect" + e + "]", "meta");
+        }
+    }
+    for (var d = 1; d <= 4; d++) {
+        var deck = "[Channel" + d + "]";
+        for (var p = 1; p <= 3; p++) {
+            engine.softTakeoverIgnoreNextValue("[EqualizerRack1_" + deck + "_Effect1]", "parameter" + p);
+        }
+        engine.softTakeoverIgnoreNextValue(deck, "volume");
+        engine.softTakeoverIgnoreNextValue(deck, "rate");
+    }
+};
+
 TraktorX1MK3.shutdown = function() {
     engine.stopTimer(this.timer);
     engine.stopTimer(this.lightTimer);
@@ -159,6 +178,7 @@ TraktorX1MK3.incomingData = function(data) {
             // Decks A+B, then C+D, then the mixer for A+B.
             this.mode = (this.mode + 1) % 3;
             this.cd = this.mode === this.MODE_FX34;
+            this.forgetPickup();
             this.touched = [null, null];
             this.division = [null, null];
             this.tempo = [null, null];
