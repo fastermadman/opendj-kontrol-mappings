@@ -151,6 +151,7 @@ test("group G opens the Groove Box, but not over a playing deck C without SHIFT"
     const hits = t.wrote("[Groove3]", "pad3");
     assert.ok(hits[0] > 0.4 && hits[1] === 0);
     t.button("SELECT", true);
+    assert.ok(t.page().some((l) => l[2] === "Snare"), "SELECT names the sounds");
     t.hit(2);
     assert.strictEqual(t.v["[Groove3],row_selected"], 2);
     t.button("SELECT", false);

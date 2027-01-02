@@ -493,6 +493,11 @@ MaschineMK3.drumPad = function(pad, velocity) {
 // [colour, brightness 0-3] from the Groove Box's own pad colour.
 MaschineMK3.drumLight = function(pad) {
     const C = this.C;
+    // SELECT held: the eight sounds to pick from, the picked one bright.
+    if (this.buttons.SELECT) {
+        const row = Math.round(engine.getValue(this.GROOVE, "row_selected")) - 1;
+        return pad < 8 ? [this.ROW_COLORS[pad], pad === row ? 3 : 0] : [C.OFF, 0];
+    }
     const v = Math.round(engine.getValue(this.GROOVE, "pad" + (pad + 1) + "_color"));
     if (v >= 1 && v <= 8) {
         return [this.ROW_COLORS[v - 1], 3];
@@ -895,6 +900,11 @@ MaschineMK3.drumsPage = function() {
         const [color, bright] = this.drumLight(pad);
         return color === 0 || bright === 0 ? "333333" : this.HEX[color];
     };
+    if (this.buttons.SELECT) {
+        return this.pads16(lines, (pad) => pad < 8 ?
+            [this.SOUNDS[pad], this.HEX[this.ROW_COLORS[pad]]] : ["", 0])
+            .concat([["text", 270, 13, "999999", "Sound: " + this.SOUNDS[row]]]);
+    }
     return this.pads16(lines, (pad) => {
         if (mode === 0) {
             return [pad % 4 === 0 ? String(pad / 4 + 1) : "·", hex(pad)];
@@ -905,7 +915,8 @@ MaschineMK3.drumsPage = function() {
         }
         return [pad < 4 ? "Groove " + "ABCD"[pad] : pad < 8 ? this.KITS[pad - 4] :
             "Ready " + (pad - 7), hex(pad)];
-    }).concat(mode === 0 ? [["text", 270, 13, "999999", "Sound: " + this.SOUNDS[row]]] : []);
+    }).concat(mode === 0 ? [["text", 270, 13, "999999",
+        "Sound: " + this.SOUNDS[row] + " · SELECT + pad changes it"]] : []);
 };
 
 MaschineMK3.jobPage = function() {

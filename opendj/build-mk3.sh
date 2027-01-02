@@ -27,5 +27,7 @@ git apply "$here/mk3-session.patch"
 git apply "$here/mk3-panel.patch"
 echo "$stamp" > .git/patched
 fi
-cargo build --release -p opendj
+# The plugin helper (VST3, CLAP, Audio Units) is a program of its own, which
+# openDJ looks for next to itself.
+cargo build --release -p opendj -p opendj-plugin-host
 OPENDJ_SMART_CUES=1 OPENDJ_SOURCE="$src" OPENDJ_BIN="$src/target/release/opendj" exec sh "$here/../run.sh" "$@"

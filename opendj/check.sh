@@ -22,6 +22,6 @@ for p in $(sed -n 's/^git apply "\$here\/\(.*\)"$/\1/p' "$here/build-mk3.sh"); d
   git apply "$here/$p"
 done
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-cargo build -p opendj
+cargo build -p opendj -p opendj-plugin-host
 cargo test -p opendj-screens -p opendj-controllers
 echo "Check passed."
