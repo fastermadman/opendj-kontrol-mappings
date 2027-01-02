@@ -192,6 +192,41 @@ The icons in the splash screen and in the animation at the top are from
 `tools/make_sunrise.py` draws the splash sunrise and `tools/make_hero.py` the
 animation.
 
+## Maschine MK3 looper (Group H)
+
+openDJ's Looper deck on deck D, played from the pads. Works with `sh run.sh`
+and with `sh opendj/build-mk3.sh`. Not yet tried on the unit.
+
+| Control | Job |
+|---|---|
+| Group H | Pick the looper (refused while deck D plays a track) |
+| Pads 1-4 (bottom) | Layer 1-4: record on the next bar, overdub, play |
+| Pads 5-8 | Mute that layer |
+| Pads 9-12 | New loops are 1, 2, 4 or 8 bars (SHIFT + 12: 16) |
+| Pads 13-16 | Capture the last bars, undo, redo, input (mix, mic, aux, instrument) |
+| ERASE + pad 1-8 | Empty the layer in that column |
+| Knobs 1-4 | Level of layer 1-4 |
+| PLAY / STOP | Start or stop the loops |
+| Groups A-G | Leave the pads; the loops keep playing |
+
+Loops follow the tempo but change pitch with it: openDJ's looper has no key
+lock yet.
+
+## Maschine MK3 sampling (SAMPLING button)
+
+The pads become openDJ's 16 sampler pads. Playing and erasing work with any
+openDJ; **recording needs `sh opendj/build-mk3.sh`**. Not yet tried on the unit.
+
+| Control | Job |
+|---|---|
+| Pad | Play it |
+| REC, then a pad | Record onto it; the same pad or REC again stops (60 s at most) |
+| SHIFT + REC | Record from the mix, mic, aux or instrument (starts on the mix) |
+| ERASE + pad | Empty it |
+
+Recordings are saved as WAV files and stay on their pads in the sample pack
+that was chosen when you recorded.
+
 ## Maschine MK3 screens (new look)
 
 openDJ's own screen views are fixed, so this needs openDJ built from source with

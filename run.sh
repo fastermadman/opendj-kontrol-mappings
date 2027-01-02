@@ -39,6 +39,7 @@ for unit in X1-MK3 Z1-MK2; do
 done
 cp "$here/Traktor-Kontrol-X1-MK2.js" "$here/Traktor Kontrol X1 MK2.opendj-mapping" "$out/"
 cp "$here/Maschine MK3.opendj-mapping" "$here/Maschine MK3.opendj-device" "$out/"
+cp "$here/Maschine-MK3.js" "$out/"
 if [ -n "${OPENDJ_BIN:-}" ]; then
   # The new look replaces the test mapping; only this build knows its views.
   cp "$here/../opendj/Maschine MK3.opendj-mapping" "$out/"
