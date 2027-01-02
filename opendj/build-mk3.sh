@@ -13,9 +13,9 @@ done
 [ -d "$src" ] || git clone https://github.com/openwave-studio/opendj.git "$src"
 cd "$src"
 git cat-file -e "$commit" 2>/dev/null || git fetch origin
-# This clone only holds the patched build: reset it and apply the patch again.
+# This clone only holds the patched build: reset it and apply the patches again.
 git checkout -q -f "$commit"
-rm -f crates/screens/src/mk3.rs
+rm -f crates/screens/src/mk3.rs crates/app/src/mk3_mirror.rs
 git apply "$here/mk3-screens.patch"
 git apply "$here/sampler-record.patch"
 cargo build --release -p opendj
